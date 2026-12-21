@@ -1,0 +1,54 @@
+# Models JARVIS may use. Prices are US dollars per 1 million tokens.
+# Order matters: within a tier the cheapest healthy model wins, and the first one breaks a tie.
+price_version = "2026-12-21"
+
+[[model]]
+id = "claude-haiku-5-5"
+provider = "anthropic"
+tier = "cheap"
+label = "Claude Haiku 5.5"
+input = 0.10          # for prompts up to 100K tokens, which the history limit guarantees
+output = 0.50
+
+[[model]]
+id = "gpt-6-luna"
+provider = "openai"
+tier = "cheap"
+label = "GPT-6 Luna"
+input = 0.10
+output = 0.50
+
+[[model]]
+id = "claude-sonnet-5-6"
+provider = "anthropic"
+tier = "strong"
+label = "Claude Sonnet 5.6"
+input = 2.0
+cached = 0.10
+output = 10.0
+
+[[model]]
+id = "gpt-6.2-sol"
+provider = "openai"
+tier = "strong"
+label = "GPT-6.2 Sol"
+input = 2.0
+cached = 0.10
+output = 10.0
+
+[[model]]
+id = "claude-opus-5-6"
+provider = "anthropic"
+tier = "max"          # never chosen automatically
+label = "Claude Opus 5.6"
+input = 4.0
+cached = 0.20
+output = 20.0
+
+[[model]]
+id = "local"          # whatever chat model LM Studio lists first
+provider = "local"
+tier = "local"        # never chosen automatically
+label = "Lokalny (LM Studio)"
+input = 0.0
+output = 0.0

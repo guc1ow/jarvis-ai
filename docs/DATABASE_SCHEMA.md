@@ -348,6 +348,18 @@ CREATE TABLE worker_heartbeats (                     -- read by /health/ready
 );
 ```
 
+## Migration 002: chat
+
+Built in slice 1, see [002_chat.sql](../backend/jarvis/database/migrations/002_chat.sql).
+
+| Change | Why |
+|---|---|
+| `messages.task_id`, unique | A retry after a crash replaces the answer instead of adding a second one |
+| `tasks.reserved_microusd`, `reserved_day` | A crashed task gives its reservation back, also after midnight |
+| Unique index `one_active_chat` | One running answer per conversation |
+| `provider_status` | The worker reports which models work. The API has no keys. |
+| `settings` | The daily limit per user |
+
 ## Later migrations
 
 ```sql
@@ -461,7 +473,7 @@ These cover the rules in the schema with a handful of rows. They say nothing abo
 | Data | Default |
 |---|---|
 | Messages, tasks | Until the user deletes them. `tasks.input` stores the message ID, not a second copy of the text. |
-| `text.delta` events | Merged when the task ends |
+| `text.delta` events | Removed when the task ends |
 | `model_calls` | 12 months, then daily totals |
 | Audit log | 24 months. Removal is a separate admin job. |
 | Rejected proposals | 30 days |

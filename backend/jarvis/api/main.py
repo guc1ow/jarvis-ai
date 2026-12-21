@@ -7,7 +7,7 @@ from fastapi import APIRouter, FastAPI, Request
 from fastapi.responses import JSONResponse
 from psycopg_pool import AsyncConnectionPool, PoolTimeout
 
-from jarvis.api import errors, session
+from jarvis.api import chat, errors, session, usage
 from jarvis.database import conninfo
 from jarvis.logs import correlation_id, setup_logging
 
@@ -67,5 +67,7 @@ def create_app() -> FastAPI:
     v1 = APIRouter(prefix="/api/v1")
     v1.include_router(session.router)
     v1.include_router(health)
+    v1.include_router(chat.router)
+    v1.include_router(usage.router)
     app.include_router(v1)
     return app

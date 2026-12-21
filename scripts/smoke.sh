@@ -3,6 +3,8 @@
 export JARVIS_PROJECT=jarvis-smoke JARVIS_PORT="${JARVIS_PORT:-3999}"
 TMP="$(mktemp -d)"
 export JARVIS_SECRETS="$TMP/secrets" JARVIS_BACKUPS="$TMP/backups"
+# A fake model runs inside the worker container.
+export LOCAL_MODEL_URL=http://127.0.0.1:1234/v1
 source "$(dirname "${BASH_SOURCE[0]}")/_common.sh"
 trap 'dc --profile tools down -v --remove-orphans >/dev/null 2>&1; rm -rf "$TMP"' EXIT
 
@@ -31,6 +33,19 @@ expect "wrong password is refused" "$(login wrong)" 401
 expect "only the web port is published" "$(dc ps --format '{{.Ports}}' | grep -c '127.0.0.1:')" 1
 expect "postgres has no internet access" \
   "$(dc exec -T postgres sh -c 'wget -q -T 3 -O /dev/null http://1.1.1.1 && echo open || echo closed' 2>/dev/null)" closed
+
+dc exec -d worker python -c "$(cat "$ROOT/scripts/fake_model.py")"
+api() { curl -s -b "$TMP/cookies" -H "Origin: $URL" -H "x-csrf-token: ${csrf:-}" -H 'content-type: application/json' "$@"; }
+field() { sed -E "s/.*\"$1\":\"([^\"]+)\".*/\1/"; }
+csrf="$(api -c "$TMP/cookies" -X POST "$URL/api/v1/session" -d "{\"login\":\"owner\",\"password\":\"$PASSWORD\"}" | field csrf_token)"
+chat="$URL/api/v1/conversations/$(api -X POST "$URL/api/v1/conversations" | field id)/messages"
+events="$URL$(api -X POST "$chat" -H 'idempotency-key: smoke-test-1' -d '{"text":"hej","model":"local"}' | field events_url)"
+# The fake answer takes 4 seconds, so text within 3 seconds proves that nothing on the way holds it back.
+expect "answer arrives while it is written" "$(api -N -m 3 "$events" | grep -c '^event: text.delta' | sed 's/^[1-9].*/some/')" some
+expect "and ends after a reconnect" "$(api -N -m 20 "$events" | grep -c '"status": "succeeded"')" 1
+expect "answer, model and cost are saved" \
+  "$(api "$chat" | grep -c '"text":"To jest \*\*testowa\*\* odpowiedź.*"route_reason":"user_override","cost_microusd":0')" 1
+expect "the API cannot see the model keys" "$(dc exec -T api ls /run/secrets | tr '\n' ' ')" "db_app_password "
 
 "$ROOT/scripts/backup.sh"
 file="$(ls "$JARVIS_BACKUPS"/*.enc)"

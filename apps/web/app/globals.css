@@ -36,6 +36,7 @@ h2 {
 }
 
 header {
+  grid-area: header;
   display: flex;
   align-items: center;
   gap: 1rem;
@@ -54,12 +55,6 @@ header span {
   min-height: 100dvh;
   display: grid;
   place-items: center;
-  padding: 1rem;
-}
-
-.content {
-  max-width: 48rem;
-  margin: 0 auto;
   padding: 1rem;
 }
 
@@ -84,6 +79,8 @@ label {
 }
 
 input,
+select,
+textarea,
 button {
   min-height: 2.75rem;
   padding: 0 0.9rem;
@@ -91,7 +88,9 @@ button {
   border-radius: 0.5rem;
 }
 
-input {
+input,
+select,
+textarea {
   color: var(--text);
   background: var(--bg);
   border: 1px solid var(--line);
@@ -130,22 +129,222 @@ button:disabled {
   display: none;
 }
 
-dl,
-dd {
-  margin: 0;
-}
-
-dl div {
-  display: flex;
-  justify-content: space-between;
-  padding: 0.6rem 0;
-  border-top: 1px solid #1b3049;
-}
-
-dd[data-ok="true"] {
+[data-ok="true"] {
   color: var(--ok);
 }
 
-dd[data-ok="false"] {
+[data-ok="false"] {
   color: var(--bad);
+}
+
+.muted {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+.app {
+  height: 100dvh;
+  display: grid;
+  grid-template: "header header" auto "side chat" minmax(0, 1fr) / 17rem minmax(0, 1fr);
+}
+
+.menu {
+  display: none;
+}
+
+aside {
+  grid-area: side;
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  padding: 1rem;
+  overflow-y: auto;
+  background: var(--panel);
+  border-right: 1px solid #1b3049;
+}
+
+nav {
+  flex: 1 0 8rem;
+  overflow-y: auto;
+}
+
+nav ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+nav li {
+  display: flex;
+}
+
+.link {
+  min-width: 2.75rem;
+  color: var(--muted);
+  background: none;
+  font-weight: 400;
+}
+
+li .link:first-child {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.link:hover,
+.link[aria-current] {
+  color: var(--text);
+  background: #14263d;
+}
+
+.limit p {
+  margin: 0 0 0.5rem;
+}
+
+.limit span {
+  display: flex;
+  gap: 0.5rem;
+}
+
+.limit input {
+  flex: 1;
+  min-width: 0;
+}
+
+.chat {
+  grid-area: chat;
+  display: grid;
+  grid-template: minmax(0, 1fr) auto / minmax(0, 1fr);
+}
+
+.messages {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1.25rem;
+  padding: 1.25rem max(1rem, 50% - 24rem);
+  overflow-y: auto;
+}
+
+.messages > p:empty {
+  display: none;
+}
+
+.empty {
+  margin: auto;
+  max-width: 32rem;
+  color: var(--muted);
+  text-align: center;
+}
+
+.mine {
+  align-self: flex-end;
+  max-width: 85%;
+  margin: 0;
+  padding: 0.6rem 1rem;
+  background: #14304a;
+  border-radius: 0.9rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+article {
+  width: 100%;
+}
+
+.answer {
+  overflow-wrap: anywhere;
+}
+
+.answer > :first-child {
+  margin-top: 0;
+}
+
+.answer h1,
+.answer h2,
+.answer h3 {
+  margin: 1.25rem 0 0.5rem;
+  color: var(--text);
+  font-size: 1.1rem;
+  letter-spacing: normal;
+}
+
+.answer a {
+  color: var(--cyan);
+}
+
+.answer pre,
+.scroll {
+  overflow-x: auto;
+}
+
+.answer pre {
+  padding: 0.9rem;
+  background: var(--panel);
+  border: 1px solid #1b3049;
+  border-radius: 0.5rem;
+}
+
+.answer code {
+  font-size: 0.9em;
+}
+
+.answer table {
+  border-collapse: collapse;
+}
+
+.answer th,
+.answer td {
+  padding: 0.4rem 0.7rem;
+  border: 1px solid #2b4462;
+}
+
+.composer {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.6rem;
+  padding: 0.75rem max(1rem, 50% - 24rem) max(0.75rem, env(safe-area-inset-bottom));
+  border-top: 1px solid #1b3049;
+}
+
+.composer div {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.6rem;
+}
+
+textarea {
+  width: 100%;
+  max-height: 40dvh;
+  padding: 0.7rem 0.9rem;
+  resize: none;
+  field-sizing: content;
+}
+
+select {
+  min-width: 0;
+}
+
+@media (max-width: 48rem) {
+  .app {
+    grid-template: "header" auto "chat" minmax(0, 1fr) / minmax(0, 1fr);
+  }
+
+  .menu {
+    display: block;
+  }
+
+  aside {
+    display: none;
+    grid-area: chat;
+    z-index: 1;
+  }
+
+  aside[data-open="true"] {
+    display: flex;
+  }
 }

@@ -6,19 +6,19 @@ import socket
 import psycopg
 from psycopg_pool import AsyncConnectionPool
 
+from jarvis.core.orchestrator import chat
 from jarvis.core.task_manager import queue
-from jarvis.core.task_manager.queue import Handler, Task
+from jarvis.core.task_manager.queue import Handler, Task, TaskFailed
 from jarvis.database import conninfo
 from jarvis.logs import correlation_id, setup_logging
+from jarvis.providers import registry
+from jarvis.providers.base import ModelProvider, ProviderError
 
 log = logging.getLogger("jarvis.worker")
 
-RENEW_SECONDS = 5
+RENEW_SECONDS = 1  # also how fast a cancel is noticed
 IDLE_SECONDS = 1
 CONCURRENCY = 4
-
-# Agent name -> handler. The first one arrives with chat in slice 1.
-HANDLERS: dict[str, Handler] = {}
 
 
 async def _keep_lease(pool: AsyncConnectionPool, task: Task, running: asyncio.Task) -> None:
@@ -53,6 +53,8 @@ async def run_one(pool: AsyncConnectionPool, handlers: dict[str, Handler]) -> bo
             if asyncio.current_task().cancelling():
                 raise  # the worker itself is shutting down; the lease will expire and the task is retried
             status, error = "cancelled", None
+        except TaskFailed as e:
+            status, error = "failed", {"code": e.code}
         except Exception:
             log.exception("task %s failed", task.id)
             status, error = "failed", {"code": "internal"}
@@ -64,10 +66,10 @@ async def run_one(pool: AsyncConnectionPool, handlers: dict[str, Handler]) -> bo
     return True
 
 
-async def _loop(pool: AsyncConnectionPool) -> None:
+async def _loop(pool: AsyncConnectionPool, handlers: dict[str, Handler]) -> None:
     while True:
         try:
-            worked = await run_one(pool, HANDLERS)
+            worked = await run_one(pool, handlers)
         except psycopg.OperationalError:
             log.exception("database unavailable")
             worked = False
@@ -92,6 +94,36 @@ async def _housekeeping(pool: AsyncConnectionPool, name: str) -> None:
         await asyncio.sleep(10)
 
 
+async def check_providers(pool: AsyncConnectionPool, providers: dict[str, ModelProvider]) -> None:
+    async def state(name: str) -> str:
+        if name not in providers:
+            return "not_configured"
+        try:
+            await providers[name].models()
+            return "ok"
+        except ProviderError as e:
+            return e.code
+
+    names = ("anthropic", "openai", "local")
+    states = await asyncio.gather(*map(state, names))
+    async with pool.connection() as conn:
+        for name, value in zip(names, states, strict=True):
+            await conn.execute(
+                "INSERT INTO provider_status (provider, state) VALUES (%s, %s)"
+                " ON CONFLICT (provider) DO UPDATE SET state = excluded.state, checked_at = now()",
+                (name, value),
+            )
+
+
+async def _watch_providers(pool: AsyncConnectionPool, providers: dict[str, ModelProvider]) -> None:
+    while True:
+        try:
+            await check_providers(pool, providers)
+        except psycopg.OperationalError:
+            log.exception("database unavailable")
+        await asyncio.sleep(60)
+
+
 async def main() -> None:
     setup_logging()
     stop = asyncio.Event()
@@ -99,7 +131,10 @@ async def main() -> None:
         asyncio.get_running_loop().add_signal_handler(sig, stop.set)
     async with AsyncConnectionPool(conninfo(), min_size=1, max_size=CONCURRENCY * 2 + 1, open=False) as pool:
         jobs = [asyncio.create_task(_housekeeping(pool, socket.gethostname()))]
-        jobs += [asyncio.create_task(_loop(pool)) for _ in range(CONCURRENCY)]
+        providers = registry.build()
+        jobs.append(asyncio.create_task(_watch_providers(pool, providers)))
+        handlers = {"main": chat.make_handler(pool, providers)}
+        jobs += [asyncio.create_task(_loop(pool, handlers)) for _ in range(CONCURRENCY)]
         waiter = asyncio.create_task(stop.wait())
         # A loop only ends by crashing. Exit then, so Docker restarts the worker.
         done, _ = await asyncio.wait([waiter, *jobs], return_when=asyncio.FIRST_COMPLETED)

@@ -3,7 +3,11 @@
 A personal AI assistant with one task ledger, one approval policy, memory with sources, and a hard spending limit.
 Design documents are in [docs/](docs/), starting with the [roadmap](docs/IMPLEMENTATION_ROADMAP.md).
 
-**Status: slice 0.** You can log in and see whether the parts are running. There is no chat yet.
+**Status: slice 1.** You can chat with Anthropic, OpenAI and local models. JARVIS picks a cheap or a strong model, or you choose one.
+Each answer shows the model, the reason and the cost, and a daily limit stops paid calls.
+Web research, memory, voice and agents are not built yet.
+
+Tested with a fake model only: no call to a real provider has been made yet.
 
 ## Start
 
@@ -16,6 +20,22 @@ scripts/start.sh
 The first run creates the secrets, builds the images and asks for a login and a password.
 Then open http://localhost:3000. Use `localhost`, not `127.0.0.1`: requests from another address are refused.
 Set `JARVIS_PORT` to use another port.
+
+## Connect a model
+
+Use one of these. Keys stay on your computer, in `secrets/`, which git ignores.
+
+| Provider | How |
+|---|---|
+| Anthropic | Paste an [API key](https://platform.claude.com/settings/keys) into `secrets/anthropic_api_key` |
+| OpenAI | Paste an [API key](https://platform.openai.com/api-keys) into `secrets/openai_api_key` |
+| LM Studio | Load a model, start its server on port 1234, and pick "Lokalny" in the chat. Free, never chosen automatically. |
+
+Run `scripts/start.sh` again after changing a key. An API key is billed separately from a ChatGPT or Claude subscription.
+Set a spending limit at the provider too: the daily limit in JARVIS counts only the calls JARVIS makes.
+Prices are in [models.toml](backend/jarvis/models.toml).
+
+## Everyday commands
 
 | Task | Command |
 |---|---|
@@ -45,7 +65,8 @@ npm run build
 | Folder | Content |
 |---|---|
 | `backend/jarvis/api` | HTTP API, login, health |
-| `backend/jarvis/core` | Task queue, passwords, audit |
+| `backend/jarvis/core` | Task queue, chat, model choice, budget, passwords, audit |
+| `backend/jarvis/providers` | Anthropic, OpenAI and LM Studio |
 | `backend/jarvis/database` | Migrations. Never edit one that was applied; add a new file. |
 | `backend/jarvis/worker.py` | Runs queued tasks |
 | `apps/web` | Next.js app |

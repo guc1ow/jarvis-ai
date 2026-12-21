@@ -5,7 +5,7 @@ from starlette.exceptions import HTTPException
 
 from jarvis.logs import correlation_id
 
-_BY_STATUS = {401: "not_authenticated", 403: "forbidden", 404: "not_found", 429: "rate_limited"}
+_BY_STATUS = {401: "not_authenticated", 403: "forbidden", 404: "not_found", 409: "conflict", 429: "rate_limited"}
 
 
 class ApiError(Exception):

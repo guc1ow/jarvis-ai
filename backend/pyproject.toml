@@ -3,8 +3,10 @@ name = "jarvis"
 version = "0.1.0"
 requires-python = ">=3.13"
 dependencies = [
+  "anthropic==2.24.0",
   "argon2-cffi==25.1.0",
   "fastapi==0.168.4",
+  "openai==3.74.1",
   "psycopg[binary,pool]==3.3.10",
   "uvicorn==0.58.0",
 ]

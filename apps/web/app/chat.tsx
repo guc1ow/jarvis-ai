@@ -1,0 +1,470 @@
+"use client";
+
+import { type FormEvent, type KeyboardEvent, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import Markdown, { type Components } from "react-markdown";
+import remarkGfm from "remark-gfm";
+import { ApiError, call, loggedOut, message, type User } from "./api";
+
+type Conversation = { id: string; title: string | null };
+type Message = {
+  id: number;
+  role: "user" | "assistant";
+  text: string;
+  complete: boolean;
+  model: string | null;
+  route_reason: string | null;
+  cost_microusd: number | null;
+};
+type Model = { id: string; label: string; state: string };
+type Usage = { spent_microusd: number; daily_limit_microusd: number };
+type Live = { taskId: string; text: string; model?: string; reason?: string };
+
+const NO_MODEL =
+  "Żaden model nie jest podłączony. Wklej klucz do pliku secrets/anthropic_api_key albo secrets/openai_api_key " +
+  "i uruchom scripts/start.sh. Możesz też włączyć serwer w LM Studio i wybrać model lokalny.";
+
+const FAILED: Record<string, string> = {
+  budget_exceeded_daily: "Dzienny limit wydatków nie pozwala na to wywołanie. Możesz go podnieść w menu.",
+  budget_exceeded_task: "Ta odpowiedź przekroczyłaby limit kosztu jednego zadania.",
+  provider_auth: "Dostawca odrzucił klucz API. Sprawdź plik z kluczem i uruchom scripts/start.sh.",
+  provider_rate_limited: "Dostawca modelu ogranicza liczbę zapytań. Spróbuj za chwilę.",
+  provider_unavailable: "Model nie odpowiada. Spróbuj za chwilę albo wybierz inny.",
+  provider_bad_request: "Dostawca nie przyjął tego zapytania. Wybierz inny model albo zacznij nową rozmowę.",
+  provider_interrupted: "Połączenie z modelem zerwało się w trakcie odpowiedzi.",
+  no_model: NO_MODEL,
+  refused: "Model odmówił odpowiedzi.",
+  empty_answer: "Model zwrócił pustą odpowiedź.",
+  timeout: "Odpowiedź trwała za długo i została przerwana.",
+};
+
+const STATES: Record<string, string> = {
+  not_configured: "brak klucza",
+  auth: "zły klucz",
+  rate_limited: "limit zapytań",
+  unavailable: "nie działa",
+};
+
+const REASONS: Record<string, string> = {
+  user_override: "Twój wybór",
+  short_chat: "krótka rozmowa",
+  long_message: "długa wiadomość",
+  hard_work: "trudniejsze zadanie",
+  no_cheap_model: "tani model niedostępny",
+  no_strong_model: "mocny model niedostępny",
+};
+
+function reasonText(reason: string) {
+  const [kind, why] = reason.split(":");
+  if (kind === "fallback") return `zapasowy: ${STATES[why] ?? "błąd pierwszego modelu"}`;
+  return REASONS[why ?? kind] ?? reason;
+}
+
+function usd(micro: number) {
+  const digits = micro > 0 && micro < 10_000 ? 4 : 2;
+  return (micro / 1e6).toLocaleString("pl-PL", { style: "currency", currency: "USD", minimumFractionDigits: digits });
+}
+
+// Always shows where a link really goes: its text comes from a model and could say anything.
+function Link({ href = "", children }: { href?: string; children?: React.ReactNode }) {
+  const host = URL.canParse(href) ? new URL(href).host : "";
+  return (
+    <a href={href} target="_blank" rel="noopener noreferrer">
+      {children}
+      {host && !String(children).includes(host) && ` (${host})`}
+    </a>
+  );
+}
+
+// react-markdown shows raw HTML as text. Images become links: loading one could carry data out of the chat.
+const markdown: Components = {
+  a: ({ href, children }) => <Link href={href}>{children}</Link>,
+  img: ({ src, alt }) => <Link href={typeof src === "string" ? src : ""}>{alt || "obraz"}</Link>,
+  table: ({ children }) => (
+    <div className="scroll" tabIndex={0}>
+      <table>{children}</table>
+    </div>
+  ),
+};
+
+function Answer({ text }: { text: string }) {
+  return (
+    <div className="answer">
+      <Markdown remarkPlugins={[remarkGfm]} components={markdown}>
+        {text}
+      </Markdown>
+    </div>
+  );
+}
+
+export function Chat({ user, onLogout }: { user: User; onLogout: () => void }) {
+  const [conversations, setConversations] = useState<Conversation[]>([]);
+  const [older, setOlder] = useState<string | null>(null);
+  const [current, setCurrent] = useState(() => location.hash.slice(1) || null); // survives a page reload
+  const [items, setItems] = useState<Message[]>([]);
+  const [live, setLive] = useState<Live | null>(null);
+  const [failed, setFailed] = useState("");
+  const [error, setError] = useState("");
+  const [models, setModels] = useState<Model[]>([]);
+  const [model, setModel] = useState("");
+  const [usage, setUsage] = useState<Usage>();
+  const [system, setSystem] = useState<string>();
+  const [text, setText] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [menu, setMenu] = useState(false);
+  const [sent, setSent] = useState(0);
+  const unsent = useRef({ body: "", key: "" });
+  const list = useRef<HTMLDivElement>(null);
+  const atBottom = useRef(true);
+
+  const fail = useCallback((e: unknown) => (loggedOut(e) ? onLogout() : setError(message(e))), [onLogout]);
+
+  const loadConversations = useCallback(async () => {
+    try {
+      const page = await call<{ items: Conversation[]; next_cursor: string | null }>("/conversations");
+      setConversations(page.items);
+      setOlder(page.next_cursor);
+    } catch (e) {
+      fail(e);
+    }
+  }, [fail]);
+
+  const loadUsage = useCallback(() => call<Usage>("/usage").then(setUsage, () => {}), []);
+
+  useEffect(() => void loadConversations(), [loadConversations]);
+
+  useEffect(() => {
+    const check = async () => {
+      void loadUsage();
+      call<{ items: Model[] }>("/models").then((r) => setModels(r.items), () => {});
+      try {
+        // 503 also carries the details
+        const ready = await (await fetch("/api/v1/health/ready")).json();
+        setSystem(ready.database && ready.worker ? "" : ready.database === false ? "baza danych" : "worker");
+      } catch {
+        setSystem("API");
+      }
+    };
+    void check();
+    const timer = setInterval(check, 15_000);
+    return () => clearInterval(timer);
+  }, [loadUsage]);
+
+  // Shows the open conversation and follows its running answer, also after a page reload or a lost connection.
+  useEffect(() => {
+    history.replaceState(null, "", current ? `#${current}` : location.pathname);
+    if (!current) return;
+    let closed = false;
+    let source: EventSource | undefined;
+    let timer: ReturnType<typeof setTimeout>;
+
+    async function load() {
+      try {
+        const r = await call<{ items: Message[]; active_task_id: string | null }>(`/conversations/${current}/messages`);
+        if (closed) return;
+        setError("");
+        setItems(r.items);
+        setLive(r.active_task_id ? { taskId: r.active_task_id, text: "" } : null);
+        if (r.active_task_id) follow(r.active_task_id);
+      } catch (e) {
+        if (closed) return;
+        fail(e);
+        if (!(e instanceof ApiError) || e.status === 0 || e.status >= 500) timer = setTimeout(load, 3000);
+        else if (!loggedOut(e)) setCurrent(null); // deleted in another tab
+      }
+    }
+
+    function follow(taskId: string) {
+      const change = (f: (l: Live) => Live) => setLive((l) => (l?.taskId === taskId ? f(l) : l));
+      // The browser reconnects by itself and sends the last event id.
+      source = new EventSource(`/api/v1/tasks/${taskId}/events`);
+      source.addEventListener("text.reset", () => change((l) => ({ ...l, text: "" })));
+      source.addEventListener("route.selected", (e) => {
+        const { model, reason } = JSON.parse(e.data);
+        change((l) => ({ ...l, model, reason }));
+      });
+      source.addEventListener("text.delta", (e) => {
+        const more = JSON.parse(e.data).text;
+        change((l) => ({ ...l, text: l.text + more }));
+      });
+      source.addEventListener("task.status", (e) => {
+        const { status, error } = JSON.parse(e.data);
+        if (status === "running" || status === "queued") return;
+        source?.close();
+        if (error) setFailed(FAILED[error] ?? "Coś poszło nie tak po stronie serwera. Szczegóły są w logach.");
+        void load();
+        void loadUsage();
+      });
+      source.onerror = () => {
+        // Closed for good, for example because the server was restarting: start over.
+        if (source?.readyState === EventSource.CLOSED) timer = setTimeout(load, 2000);
+      };
+    }
+
+    void load();
+    return () => {
+      closed = true;
+      source?.close();
+      clearTimeout(timer);
+    };
+  }, [current, sent, fail, loadUsage]);
+
+  useLayoutEffect(() => {
+    if (atBottom.current && list.current) list.current.scrollTop = list.current.scrollHeight;
+  }, [items, live, failed]);
+
+  function open(id: string | null) {
+    setMenu(false);
+    if (id === current) return;
+    setCurrent(id);
+    setItems([]);
+    setLive(null);
+    setFailed("");
+    setError("");
+    atBottom.current = true;
+  }
+
+  async function send(body: string) {
+    if (!body.trim() || busy || live) return;
+    setBusy(true);
+    setError("");
+    try {
+      let id = current;
+      if (!id) {
+        id = (await call<Conversation>("/conversations", { method: "POST", user })).id;
+        setCurrent(id);
+      }
+      const payload = { text: body, model: model || null };
+      // The same key on a retry: if only the reply got lost, the message is not sent twice.
+      const fingerprint = JSON.stringify([id, payload]);
+      if (unsent.current.body !== fingerprint) unsent.current = { body: fingerprint, key: crypto.randomUUID() };
+      await call(`/conversations/${id}/messages`, {
+        method: "POST",
+        user,
+        body: payload,
+        headers: { "idempotency-key": unsent.current.key },
+      });
+      unsent.current = { body: "", key: "" };
+      setText("");
+      setFailed("");
+      atBottom.current = true;
+      setSent((n) => n + 1);
+      if (!items.length) void loadConversations();
+    } catch (e) {
+      fail(e);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function act(path: string, method: string, body?: unknown) {
+    setError("");
+    try {
+      await call(path, { method, user, body });
+      return true;
+    } catch (e) {
+      fail(e);
+      return false;
+    }
+  }
+
+  async function remove(c: Conversation) {
+    if (!confirm(`Usunąć rozmowę „${c.title ?? "Bez tytułu"}”? Tego nie da się cofnąć.`)) return;
+    if (!(await act(`/conversations/${c.id}`, "DELETE"))) return;
+    if (c.id === current) open(null);
+    await loadConversations();
+  }
+
+  async function showOlder() {
+    try {
+      const page = await call<{ items: Conversation[]; next_cursor: string | null }>(`/conversations?cursor=${older}`);
+      setConversations((c) => [...c, ...page.items]);
+      setOlder(page.next_cursor);
+    } catch (e) {
+      fail(e);
+    }
+  }
+
+  async function logOut() {
+    if (await act("/session", "DELETE")) onLogout();
+  }
+
+  async function saveLimit(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const dollars = Number(new FormData(e.currentTarget).get("limit"));
+    if (await act("/settings", "PUT", { daily_limit_microusd: Math.round(dollars * 1e6) })) await loadUsage();
+  }
+
+  function onKey(e: KeyboardEvent<HTMLTextAreaElement>) {
+    // On a touch keyboard Enter starts a new line.
+    if (e.key !== "Enter" || e.shiftKey || e.nativeEvent.isComposing || matchMedia("(pointer: coarse)").matches) return;
+    e.preventDefault();
+    void send(text);
+  }
+
+  const last = items.at(-1);
+  const unanswered = !live && last?.role === "user" ? last.text : null;
+  const noModel = models.length > 0 && !models.some((m) => m.state === "ok" || m.state === "unknown");
+
+  return (
+    <div className="app">
+      <header>
+        <button className="quiet menu" aria-expanded={menu} aria-controls="side" onClick={() => setMenu(!menu)}>
+          Menu
+        </button>
+        <h1>JARVIS</h1>
+        <span role="status" data-ok={system === undefined ? undefined : !system}>
+          {system === undefined ? "" : system ? `Nie działa: ${system}` : "Online"}
+        </span>
+      </header>
+
+      <aside id="side" data-open={menu} aria-label="Rozmowy i ustawienia">
+        <button onClick={() => open(null)}>Nowa rozmowa</button>
+        <nav aria-label="Rozmowy">
+          <ul>
+            {conversations.map((c) => (
+              <li key={c.id}>
+                <button className="link" aria-current={c.id === current || undefined} onClick={() => open(c.id)}>
+                  {c.title ?? "Bez tytułu"}
+                </button>
+                <button className="link" aria-label={`Usuń: ${c.title ?? "Bez tytułu"}`} onClick={() => remove(c)}>
+                  ×
+                </button>
+              </li>
+            ))}
+          </ul>
+          {older && (
+            <button className="link" onClick={showOlder}>
+              Pokaż starsze
+            </button>
+          )}
+        </nav>
+        {usage && (
+          <form className="limit" onSubmit={saveLimit}>
+            <p>
+              Dziś wydane: <strong>{usd(usage.spent_microusd)}</strong>
+            </p>
+            <label>
+              Limit na dzień (USD)
+              <span>
+                <input
+                  key={usage.daily_limit_microusd}
+                  name="limit"
+                  type="number"
+                  min="0"
+                  max="100"
+                  step="0.01"
+                  required
+                  defaultValue={usage.daily_limit_microusd / 1e6}
+                />
+                <button className="quiet">Zapisz</button>
+              </span>
+            </label>
+          </form>
+        )}
+        <button className="quiet" onClick={logOut}>
+          Wyloguj ({user.login})
+        </button>
+      </aside>
+
+      <main className="chat">
+        <div
+          className="messages"
+          ref={list}
+          tabIndex={0}
+          aria-label="Wiadomości"
+          onScroll={(e) => {
+            const el = e.currentTarget;
+            atBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 60;
+          }}
+        >
+          {!items.length && !live && <p className="empty">{noModel ? NO_MODEL : "W czym pomóc?"}</p>}
+          {items.map((m) =>
+            m.role === "user" ? (
+              <p key={m.id} className="mine">
+                {m.text}
+              </p>
+            ) : (
+              <article key={m.id}>
+                <Answer text={m.text} />
+                <Meta model={m.model} reason={m.route_reason} cost={m.cost_microusd} incomplete={!m.complete} />
+              </article>
+            ),
+          )}
+          {live && (
+            <article aria-busy="true">
+              {live.text && <Answer text={live.text} />}
+              <Meta model={live.model} reason={live.reason} />
+            </article>
+          )}
+          <p role="status" className="muted">
+            {live ? "JARVIS odpowiada…" : ""}
+          </p>
+          <p role="alert" className="error">
+            {failed || (unanswered && !busy ? "Ta wiadomość nie ma odpowiedzi." : "")}
+          </p>
+          {unanswered && !busy && (
+            <button className="quiet" onClick={() => send(unanswered)}>
+              Wyślij jeszcze raz
+            </button>
+          )}
+        </div>
+
+        <form
+          className="composer"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void send(text);
+          }}
+        >
+          <p role="alert" className="error">
+            {error}
+          </p>
+          <textarea
+            aria-label="Wiadomość"
+            placeholder="Napisz wiadomość"
+            rows={2}
+            maxLength={20_000}
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            onKeyDown={onKey}
+          />
+          <div>
+            <select aria-label="Model" value={model} onChange={(e) => setModel(e.target.value)}>
+              <option value="">Model: auto</option>
+              {models.map((m) => (
+                <option key={m.id} value={m.id} disabled={m.state in STATES && m.id !== model}>
+                  {m.label}
+                  {m.state in STATES ? ` (${m.id === "local" ? "wyłączony" : STATES[m.state]})` : ""}
+                </option>
+              ))}
+            </select>
+            {live ? (
+              <button type="button" onClick={() => act(`/tasks/${live.taskId}/cancel`, "POST")}>
+                Zatrzymaj
+              </button>
+            ) : (
+              <button disabled={busy || !text.trim()}>Wyślij</button>
+            )}
+          </div>
+        </form>
+      </main>
+    </div>
+  );
+}
+
+function Meta(props: { model?: string | null; reason?: string | null; cost?: number | null; incomplete?: boolean }) {
+  const { model, reason, cost, incomplete } = props;
+  if (!model) return null;
+  return (
+    <p className="muted">
+      {[
+        model,
+        reason && reasonText(reason),
+        cost === undefined ? null : cost === null ? "koszt nieznany" : usd(cost),
+        incomplete && "odpowiedź urwana",
+      ]
+        .filter(Boolean)
+        .join(" · ")}
+    </p>
+  );
+}

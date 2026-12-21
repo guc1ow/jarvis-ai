@@ -61,6 +61,14 @@ services:
     <<: *app
     command: ["python", "-m", "jarvis.worker"]
     restart: unless-stopped
+    # Only the worker gets the model keys. The API, which takes requests from the browser, never sees them.
+    environment:
+      <<: *app-env
+      ANTHROPIC_API_KEY_FILE: /run/secrets/anthropic_api_key
+      OPENAI_API_KEY_FILE: /run/secrets/openai_api_key
+      LOCAL_MODEL_URL: ${LOCAL_MODEL_URL-http://host.docker.internal:1234/v1}
+    secrets: [db_app_password, anthropic_api_key, openai_api_key]
+    extra_hosts: ["host.docker.internal:host-gateway"]
     networks: [data, egress]
     depends_on:
       migrate: { condition: service_completed_successfully }
@@ -101,4 +109,6 @@ volumes:
 secrets:
   db_owner_password: { file: "${JARVIS_SECRETS:-../secrets}/db_owner_password" }
   db_app_password: { file: "${JARVIS_SECRETS:-../secrets}/db_app_password" }
+  anthropic_api_key: { file: "${JARVIS_SECRETS:-../secrets}/anthropic_api_key" }
+  openai_api_key: { file: "${JARVIS_SECRETS:-../secrets}/openai_api_key" }
   backup_key: { file: "${JARVIS_SECRETS:-../secrets}/backup_key" }
