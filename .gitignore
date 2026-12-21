@@ -1,0 +1,12 @@
+secrets/
+backups/
+.env
+.venv/
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+node_modules/
+.next/
+next-env.d.ts
+*.tsbuildinfo
+.DS_Store

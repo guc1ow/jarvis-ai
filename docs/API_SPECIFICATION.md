@@ -1,0 +1,149 @@
+# API specification
+
+Proposed design, version 1. Nothing here is built. FastAPI will generate the OpenAPI file from code; this page is the contract it has to meet.
+
+## Conventions
+
+| Topic | Rule |
+|---|---|
+| Base path | `/api/v1` |
+| Login | Session cookie: HttpOnly, SameSite=Strict, Secure outside localhost. Mobile will use a bearer token later. |
+| CSRF | Every state change needs a matching `Origin` and an `X-CSRF-Token` header |
+| Correlation | The server creates `X-Correlation-ID` and returns it on every response |
+| Repeats | `Idempotency-Key` is required where marked. Same key and body returns the first result. Same key with another body returns 409. |
+| Paging | `?limit=50&cursor=...`, response has `next_cursor` |
+| Times | UTC, ISO 8601 |
+| Money | Integer `*_microusd`. `null` means unknown, never zero. |
+
+Errors use one shape:
+
+```json
+{ "error": { "code": "budget_exceeded", "message": "Daily limit of $2.00 reached.", "retryable": false, "correlation_id": "..." } }
+```
+
+| Status | Codes |
+|---|---|
+| 400 / 422 | `invalid_request` |
+| 401 / 403 | `not_authenticated`, `forbidden` |
+| 404 | `not_found`, also for objects of another user |
+| 409 | `conflict`, `idempotency_mismatch`, `approval_expired`, `note_changed` |
+| 413 / 415 | `too_large`, `unsupported_media` |
+| 429 | `rate_limited`, `budget_exceeded`, `too_many_tasks` |
+| 502 / 503 | `provider_error`, `provider_unavailable` |
+
+## MVP endpoints
+
+### Session and health
+
+| Method | Path | Purpose |
+|---|---|---|
+| POST | `/session` | Log in |
+| DELETE | `/session` | Log out |
+| GET | `/session` | Current user, role and CSRF token |
+| GET | `/health/live` | Process is up. No login. |
+| GET | `/health/ready` | Database and worker status. No login, no detail. |
+| GET | `/health/providers` | State of each model, Perplexity and Hermes |
+
+### Chat
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET, POST | `/projects` | List, create |
+| GET, POST | `/conversations` | List, create |
+| GET | `/conversations/{id}/messages` | History |
+| DELETE | `/conversations/{id}` | Delete with its messages |
+| POST | `/conversations/{id}/messages` | Send a message. `Idempotency-Key` required. |
+
+```http
+POST /api/v1/conversations/9b1c.../messages
+Idempotency-Key: 5f0c...
+
+{ "text": "Compare the three cheapest Polish STT options",
+  "model": null,
+  "input_mode": "text" }
+```
+
+`model: null` lets the router choose. A model name is an override.
+
+```json
+HTTP 202
+{ "message_id": 412, "task_id": "0c7e...", "events_url": "/api/v1/tasks/0c7e.../events" }
+```
+
+### Tasks
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/tasks?status=&project_id=` | List |
+| POST | `/tasks` | Start a background task with a named agent. `Idempotency-Key` required. |
+| GET | `/tasks/{id}` | State, cost, result |
+| GET | `/tasks/{id}/events` | SSE stream. Resumes from `Last-Event-ID`. |
+| POST | `/tasks/{id}/cancel` | Ask to stop. Returns 202; the final state arrives as an event. |
+
+Event types:
+
+| Event | Data |
+|---|---|
+| `task.status` | `status` |
+| `route.selected` | `provider`, `model`, `reason` |
+| `text.delta` | `text` |
+| `tool.started`, `tool.finished` | `tool`, `level`, `ok` |
+| `source.added` | `source_id`, `title`, `url` |
+| `approval.required` | `approval_id` |
+| `speech.ready` | `sequence`, `url` |
+| `usage.updated` | `spent_microusd`, `budget_microusd` |
+| `task.done` | `status`, `message_id`, `error` |
+
+`text.delta` rows can be merged after the task ends, because the full text is in `messages`.
+
+### Approvals
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/approvals?status=pending` | List |
+| GET | `/approvals/{id}` | Preview and exact payload |
+| POST | `/approvals/{id}/decision` | `{ "decision": "approve", "payload_sha256": "..." }` |
+
+The client must send back the hash it displayed. A different hash returns 409. Only a user session may call this.
+
+### Memory
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/memories?q=&project_id=&tag=&status=` | Search. Without `project_id`, only personal memories are returned. |
+| POST | `/memories` | The user adds a memory. Active at once. |
+| GET | `/memories/{id}` | Text, sources, revisions |
+| PATCH | `/memories/{id}` | Edit. `If-Match` with the version is required. |
+| DELETE | `/memories/{id}` | Delete the row and the note. The response says what remains in git and backups. |
+| GET | `/memories/conflicts` | Open conflicts |
+| POST | `/memories/conflicts/{id}/resolution` | `keep_existing`, `replace` or `keep_both` |
+
+Agents have no endpoint for writing memory. Their proposals become approvals.
+
+### Voice, models and cost
+
+| Method | Path | Purpose |
+|---|---|---|
+| POST | `/voice/transcriptions` | Audio up to 60 s and 10 MB. Returns text; the client then sends a normal message with `input_mode: "voice"`. |
+| GET | `/tasks/{id}/speech/{sequence}` | One audio segment |
+| GET | `/models` | Models, tiers, capabilities, prices, health |
+| GET | `/usage?from=&to=` | Cost by day, provider and purpose |
+| GET, PUT | `/settings` | Voice, daily limit, default tier. Changes are audited. |
+| GET | `/audit?cursor=` | Audit log. Owner only. |
+
+## Later
+
+| Phase | Endpoints |
+|---|---|
+| 6 | `WS /voice/stream` for live audio |
+| 7 | `/integrations`, `/integrations/{kind}/connect`, `/schedules`, `POST /webhooks/{kind}` with a signature or secret check |
+| 8 | Device pairing for the mobile app |
+
+## Contract tests
+
+1. The same `Idempotency-Key` twice creates one task.
+2. A dropped SSE stream resumes with no lost or repeated event.
+3. A user cannot read another user's objects, and gets 404.
+4. A decision with the wrong hash returns 409 and changes nothing.
+5. A memory search inside project A never returns project B.
+6. Cancel during streaming ends in `cancelled`, and cost stops growing.
