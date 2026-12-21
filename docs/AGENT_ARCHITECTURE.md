@@ -53,8 +53,8 @@ Direct answers should be the normal case. Each layer of agents adds cost: Hermes
 | Steps per task | 12 | Task stops, partial result returned |
 | Same tool call with the same arguments | 2 | Loop detected, task stops |
 | Task timeout | 3 min interactive, 15 min background | `timed_out` |
-| Task budget | $0.15, or $0.50 for Hermes | Task stops |
-| Daily budget | $2 | Only local models or a user override |
+| Task budget | $0.15, or $0.50 for chat and Hermes | Task stops |
+| Daily budget | $2 per UTC day, set by the user | Paid calls stop, also with a chosen model. The local model still works. |
 
 The numbers are starting points [A]. Tune them from real use.
 

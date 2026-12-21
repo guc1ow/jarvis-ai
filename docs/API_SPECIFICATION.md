@@ -1,6 +1,8 @@
 # API specification
 
-Proposed design, version 1. Nothing here is built. FastAPI will generate the OpenAPI file from code; this page is the contract it has to meet.
+Design, version 1. FastAPI generates the OpenAPI file from code; this page is the contract.
+
+**Built so far (slices 0 and 1):** session, `/health/live`, `/health/ready`, conversations and their messages, `GET /tasks/{id}`, its events and cancel, `/models`, `/usage` for today, `PUT /settings` with the daily limit. Everything else is planned.
 
 ## Conventions
 
@@ -50,7 +52,7 @@ Errors use one shape:
 |---|---|---|
 | GET, POST | `/projects` | List, create |
 | GET, POST | `/conversations` | List, create |
-| GET | `/conversations/{id}/messages` | History |
+| GET | `/conversations/{id}/messages` | The newest 200 messages with model, reason and cost, and `active_task_id` |
 | DELETE | `/conversations/{id}` | Delete with its messages |
 | POST | `/conversations/{id}/messages` | Send a message. `Idempotency-Key` required. |
 
@@ -84,7 +86,8 @@ Event types:
 
 | Event | Data |
 |---|---|
-| `task.status` | `status` |
+| `task.status` | `status`, `error`. A final status is always the last event; then read the messages again. |
+| `text.reset` | The answer starts from the beginning: drop the text so far |
 | `route.selected` | `provider`, `model`, `reason` |
 | `text.delta` | `text` |
 | `tool.started`, `tool.finished` | `tool`, `level`, `ok` |
@@ -92,9 +95,12 @@ Event types:
 | `approval.required` | `approval_id` |
 | `speech.ready` | `sequence`, `url` |
 | `usage.updated` | `spent_microusd`, `budget_microusd` |
-| `task.done` | `status`, `message_id`, `error` |
 
-`text.delta` rows can be merged after the task ends, because the full text is in `messages`.
+`text.delta` rows are removed when the task ends, because the full text is in `messages`.
+
+Error codes of a chat task: `budget_exceeded_daily`, `budget_exceeded_task`, `no_model`, `provider_auth`, `provider_rate_limited`, `provider_unavailable`, `provider_bad_request`, `provider_interrupted`, `refused`, `empty_answer`, `timeout`, `worker_lost`, `internal`.
+
+One conversation has one running answer. A second message gets 409 `conflict` until the first ends or is stopped.
 
 ### Approvals
 

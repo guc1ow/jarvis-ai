@@ -1,0 +1,39 @@
+export type User = { login: string; role: string; csrf_token: string };
+
+const OFFLINE = "Serwer nie odpowiada. Sprawdź, czy kontenery działają.";
+const MESSAGES: Record<string, string> = {
+  rate_limited: "Za dużo nieudanych prób. Spróbuj za 5 minut.",
+  forbidden: "Zły adres strony. Otwórz JARVIS-a dokładnie pod adresem, który podał start.sh.",
+  conflict: "JARVIS jeszcze odpowiada w tej rozmowie. Poczekaj albo go zatrzymaj.",
+  not_found: "Tej rozmowy już nie ma.",
+  invalid_request: "Serwer nie przyjął tych danych. Wiadomość może mieć najwyżej 20 000 znaków.",
+};
+
+export class ApiError extends Error {
+  constructor(
+    public status: number,
+    code?: string,
+  ) {
+    super(MESSAGES[code ?? ""] ?? OFFLINE);
+  }
+}
+
+/** Calls the API. Throws ApiError with a message for the user; status 0 means no connection. */
+export async function call<T = void>(
+  path: string,
+  { method = "GET", body, user, headers }: { method?: string; body?: unknown; user?: User; headers?: HeadersInit } = {},
+): Promise<T> {
+  const r = await fetch(`/api/v1${path}`, {
+    method,
+    headers: { "content-type": "application/json", ...(user && { "x-csrf-token": user.csrf_token }), ...headers },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  }).catch(() => {
+    throw new ApiError(0);
+  });
+  const data = await r.json().catch(() => null);
+  if (!r.ok) throw new ApiError(r.status, data?.error?.code);
+  return data;
+}
+
+export const message = (e: unknown) => (e instanceof ApiError ? e.message : OFFLINE);
+export const loggedOut = (e: unknown) => e instanceof ApiError && e.status === 401;

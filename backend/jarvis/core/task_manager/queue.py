@@ -6,6 +6,8 @@ from dataclasses import dataclass
 from psycopg import AsyncConnection
 from psycopg.types.json import Jsonb
 
+from jarvis.core import budget
+
 LEASE_SECONDS = 60
 
 
@@ -16,16 +18,26 @@ class Task:
     input: dict
     attempt: int
     correlation_id: str
+    user_id: str
+    conversation_id: str | None
     seconds_left: float
+
+
+class TaskFailed(Exception):  # noqa: N818
+    """A failure the user should understand. The code is shown, never the exception text."""
+
+    def __init__(self, code: str):
+        super().__init__(code)
+        self.code = code
 
 
 Handler = Callable[[Task], Awaitable[dict]]
 
 
-async def _event(conn: AsyncConnection, task_id: str, status: str) -> None:
+async def _event(conn: AsyncConnection, task_id: str, status: str, error: str | None = None) -> None:
     await conn.execute(
         "INSERT INTO task_events (task_id, type, data) VALUES (%s, 'task.status', %s)",
-        (task_id, Jsonb({"status": status})),
+        (task_id, Jsonb({"status": status, "error": error})),
     )
 
 
@@ -38,7 +50,7 @@ async def claim(conn: AsyncConnection) -> Task | None:
                    WHERE id = (SELECT id FROM tasks
                                WHERE status = 'queued' AND run_after <= now() AND deadline_at > now()
                                ORDER BY run_after FOR UPDATE SKIP LOCKED LIMIT 1)
-                   RETURNING id, agent, input, attempt, correlation_id,
+                   RETURNING id, agent, input, attempt, correlation_id, user_id, conversation_id,
                      extract(epoch FROM deadline_at - now())::float8""",
                 (LEASE_SECONDS,),
             )
@@ -46,7 +58,7 @@ async def claim(conn: AsyncConnection) -> Task | None:
         if not row:
             return None
         await _event(conn, row[0], "running")
-    return Task(str(row[0]), row[1], row[2], row[3], str(row[4]), row[5])
+    return Task(str(row[0]), row[1], row[2], row[3], str(row[4]), str(row[5]), row[6] and str(row[6]), row[7])
 
 
 async def renew(conn: AsyncConnection, task: Task) -> bool:
@@ -79,7 +91,9 @@ async def finish(
             )
         ).fetchone()
         if row:
-            await _event(conn, task.id, row[0])
+            # The full text is in messages by now.
+            await conn.execute("DELETE FROM task_events WHERE task_id = %s AND type = 'text.delta'", (task.id,))
+            await _event(conn, task.id, row[0], error and error.get("code"))
     return row is not None
 
 
@@ -105,5 +119,7 @@ async def reap(conn: AsyncConnection) -> int:
             )
         ).fetchall()
         for task_id, status in rows:
-            await _event(conn, task_id, status)
+            # The dead worker may have made a paid call. Count what it reserved as spent.
+            await budget.settle(conn, task_id, None)
+            await _event(conn, task_id, status, "worker_lost" if status == "failed" else None)
     return len(rows)
