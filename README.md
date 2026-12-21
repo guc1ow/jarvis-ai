@@ -50,3 +50,7 @@ npm run build
 | `backend/jarvis/worker.py` | Runs queued tasks |
 | `apps/web` | Next.js app |
 | `infrastructure` | Docker Compose |
+
+## License
+
+[MIT](LICENSE)
