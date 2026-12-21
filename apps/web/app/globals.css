@@ -1,0 +1,151 @@
+:root {
+  color-scheme: dark;
+  --bg: #050b16;
+  --panel: #0b1626;
+  --line: #5c7391;
+  --text: #dcebfa;
+  --muted: #93abc6;
+  --cyan: #3fd8ff;
+  --bad: #ff8f8f;
+  --ok: #6fe8b0;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  min-height: 100dvh;
+  color: var(--text);
+  background: radial-gradient(60rem 30rem at 50% -10rem, #0d2b4a, transparent) no-repeat var(--bg);
+  font: 1rem/1.5 system-ui, sans-serif;
+}
+
+h1 {
+  margin: 0;
+  color: var(--cyan);
+  font-size: 1.25rem;
+  font-weight: 600;
+  letter-spacing: 0.3em;
+}
+
+h2 {
+  margin: 0;
+  font-size: 1rem;
+}
+
+header {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  padding: 0.75rem 1.25rem;
+  border-bottom: 1px solid #1b3049;
+}
+
+header span {
+  margin-left: auto;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.center {
+  min-height: 100dvh;
+  display: grid;
+  place-items: center;
+  padding: 1rem;
+}
+
+.content {
+  max-width: 48rem;
+  margin: 0 auto;
+  padding: 1rem;
+}
+
+.panel {
+  display: grid;
+  gap: 1rem;
+  width: 100%;
+  padding: 1.5rem;
+  background: var(--panel);
+  border: 1px solid #1b3049;
+  border-radius: 0.75rem;
+}
+
+form.panel {
+  max-width: 22rem;
+}
+
+label {
+  display: grid;
+  gap: 0.35rem;
+  color: var(--muted);
+}
+
+input,
+button {
+  min-height: 2.75rem;
+  padding: 0 0.9rem;
+  font: inherit;
+  border-radius: 0.5rem;
+}
+
+input {
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--line);
+}
+
+button {
+  color: #04121c;
+  background: var(--cyan);
+  border: 0;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+button:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
+.quiet {
+  color: var(--text);
+  background: none;
+  border: 1px solid var(--line);
+}
+
+:focus-visible {
+  outline: 2px solid var(--cyan);
+  outline-offset: 2px;
+}
+
+.error {
+  margin: 0;
+  color: var(--bad);
+}
+
+.error:empty {
+  display: none;
+}
+
+dl,
+dd {
+  margin: 0;
+}
+
+dl div {
+  display: flex;
+  justify-content: space-between;
+  padding: 0.6rem 0;
+  border-top: 1px solid #1b3049;
+}
+
+dd[data-ok="true"] {
+  color: var(--ok);
+}
+
+dd[data-ok="false"] {
+  color: var(--bad);
+}

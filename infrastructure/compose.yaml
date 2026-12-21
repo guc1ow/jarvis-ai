@@ -1,0 +1,104 @@
+name: ${JARVIS_PROJECT:-jarvis}
+
+x-app: &app
+  image: ${JARVIS_PROJECT:-jarvis}-backend
+  read_only: true
+  tmpfs: [/tmp]
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  environment: &app-env
+    DB_HOST: postgres
+    DB_USER: jarvis_app
+    DB_PASSWORD_FILE: /run/secrets/db_app_password
+    PUBLIC_ORIGIN: ${JARVIS_ORIGIN:-http://localhost:${JARVIS_PORT:-3000}}
+  secrets: [db_app_password]
+
+services:
+  postgres:
+    image: postgres:18-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: jarvis_owner
+      POSTGRES_DB: jarvis
+      POSTGRES_PASSWORD_FILE: /run/secrets/db_owner_password
+    secrets: [db_owner_password]
+    volumes: ["postgres:/var/lib/postgresql"]
+    networks: [data]
+    healthcheck:
+      # Over TCP: the temporary server used during first setup listens on the socket only.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "jarvis_owner", "-d", "jarvis"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  migrate:
+    <<: *app
+    command: ["python", "-m", "jarvis.database.migrate"]
+    environment:
+      DB_HOST: postgres
+      DB_USER: jarvis_owner
+      DB_PASSWORD_FILE: /run/secrets/db_owner_password
+      APP_DB_PASSWORD_FILE: /run/secrets/db_app_password
+    secrets: [db_owner_password, db_app_password]
+    networks: [data]
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  api:
+    <<: *app
+    build: { context: .., dockerfile: backend/Dockerfile }
+    restart: unless-stopped
+    networks: [data, front]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/api/v1/health/live', timeout=3)"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+  worker:
+    <<: *app
+    command: ["python", "-m", "jarvis.worker"]
+    restart: unless-stopped
+    networks: [data, egress]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+
+  web:
+    build: { context: .., dockerfile: apps/web/Dockerfile }
+    restart: unless-stopped
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    networks: [front]
+    # Only this port is published, and only to this computer.
+    ports: ["127.0.0.1:${JARVIS_PORT:-3000}:3000"]
+    depends_on:
+      api: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3000/"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+  # Encrypts and decrypts backups. Started by scripts/backup.sh and scripts/restore.sh only.
+  crypt:
+    <<: *app
+    profiles: [tools]
+    entrypoint: ["openssl", "enc", "-aes-256-cbc", "-pbkdf2", "-iter", "600000", "-pass", "file:/run/secrets/backup_key"]
+    environment: {}
+    secrets: [backup_key]
+    network_mode: none
+
+networks:
+  data: { internal: true }
+  front: {}
+  egress: {}
+
+volumes:
+  postgres: {}
+
+secrets:
+  db_owner_password: { file: "${JARVIS_SECRETS:-../secrets}/db_owner_password" }
+  db_app_password: { file: "${JARVIS_SECRETS:-../secrets}/db_app_password" }
+  backup_key: { file: "${JARVIS_SECRETS:-../secrets}/backup_key" }
