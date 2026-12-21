@@ -2,7 +2,7 @@
 
 Design, version 1. FastAPI generates the OpenAPI file from code; this page is the contract.
 
-**Built so far (slices 0 and 1):** session, `/health/live`, `/health/ready`, conversations and their messages, `GET /tasks/{id}`, its events and cancel, `/models`, `/usage` for today, `PUT /settings` with the daily limit. Everything else is planned.
+**Built so far (slices 0 to 2):** session, `/health/live`, `/health/ready`, conversations and their messages, `GET /tasks/{id}`, its events and cancel, `GET /sources/{id}`, `/models`, `/usage` for today, `PUT /settings` with the daily limit. Everything else is planned.
 
 ## Conventions
 
@@ -52,7 +52,7 @@ Errors use one shape:
 |---|---|---|
 | GET, POST | `/projects` | List, create |
 | GET, POST | `/conversations` | List, create |
-| GET | `/conversations/{id}/messages` | The newest 200 messages with model, reason and cost, and `active_task_id` |
+| GET | `/conversations/{id}/messages` | The newest 200 messages with model, reason, cost and sources, and `active_task_id` |
 | DELETE | `/conversations/{id}` | Delete with its messages |
 | POST | `/conversations/{id}/messages` | Send a message. `Idempotency-Key` required. |
 
@@ -62,15 +62,22 @@ Idempotency-Key: 5f0c...
 
 { "text": "Compare the three cheapest Polish STT options",
   "model": null,
-  "input_mode": "text" }
+  "input_mode": "text",
+  "research": true }
 ```
 
-`model: null` lets the router choose. A model name is an override.
+`model: null` lets the router choose. A model name is an override. `research: true` searches the web first and answers from the sources.
 
 ```json
 HTTP 202
 { "message_id": 412, "task_id": "0c7e...", "events_url": "/api/v1/tasks/0c7e.../events" }
 ```
+
+### Sources
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/sources/{id}` | One stored source with the text the answer was based on |
 
 ### Tasks
 
@@ -91,14 +98,15 @@ Event types:
 | `route.selected` | `provider`, `model`, `reason` |
 | `text.delta` | `text` |
 | `tool.started`, `tool.finished` | `tool`, `level`, `ok` |
-| `source.added` | `source_id`, `title`, `url` |
+| `search.started` | `queries`, as sent to the search provider |
+| `search.finished` | `queries`, `sources` (how many) |
 | `approval.required` | `approval_id` |
 | `speech.ready` | `sequence`, `url` |
 | `usage.updated` | `spent_microusd`, `budget_microusd` |
 
 `text.delta` rows are removed when the task ends, because the full text is in `messages`.
 
-Error codes of a chat task: `budget_exceeded_daily`, `budget_exceeded_task`, `no_model`, `provider_auth`, `provider_rate_limited`, `provider_unavailable`, `provider_bad_request`, `provider_interrupted`, `refused`, `empty_answer`, `timeout`, `worker_lost`, `internal`.
+Error codes of a chat task: `budget_exceeded_daily`, `budget_exceeded_task`, `no_model`, `provider_auth`, `provider_rate_limited`, `provider_unavailable`, `provider_bad_request`, `provider_interrupted`, `search_not_configured`, `search_auth`, `search_rate_limited`, `search_unavailable`, `search_bad_request`, `search_empty`, `refused`, `empty_answer`, `timeout`, `worker_lost`, `internal`.
 
 One conversation has one running answer. A second message gets 409 `conflict` until the first ends or is stopped.
 

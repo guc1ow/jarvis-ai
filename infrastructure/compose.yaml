@@ -66,8 +66,10 @@ services:
       <<: *app-env
       ANTHROPIC_API_KEY_FILE: /run/secrets/anthropic_api_key
       OPENAI_API_KEY_FILE: /run/secrets/openai_api_key
+      PERPLEXITY_API_KEY_FILE: /run/secrets/perplexity_api_key
+      PERPLEXITY_URL: ${PERPLEXITY_URL-} # only the smoke test sets it
       LOCAL_MODEL_URL: ${LOCAL_MODEL_URL-http://host.docker.internal:1234/v1}
-    secrets: [db_app_password, anthropic_api_key, openai_api_key]
+    secrets: [db_app_password, anthropic_api_key, openai_api_key, perplexity_api_key]
     extra_hosts: ["host.docker.internal:host-gateway"]
     networks: [data, egress]
     depends_on:
@@ -111,4 +113,5 @@ secrets:
   db_app_password: { file: "${JARVIS_SECRETS:-../secrets}/db_app_password" }
   anthropic_api_key: { file: "${JARVIS_SECRETS:-../secrets}/anthropic_api_key" }
   openai_api_key: { file: "${JARVIS_SECRETS:-../secrets}/openai_api_key" }
+  perplexity_api_key: { file: "${JARVIS_SECRETS:-../secrets}/perplexity_api_key" }
   backup_key: { file: "${JARVIS_SECRETS:-../secrets}/backup_key" }

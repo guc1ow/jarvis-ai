@@ -4,6 +4,8 @@ from pathlib import Path
 from jarvis.providers.anthropic import AnthropicProvider
 from jarvis.providers.base import ModelProvider
 from jarvis.providers.openai_compatible import OpenAICompatibleProvider
+from jarvis.providers.perplexity import URL as PERPLEXITY_URL
+from jarvis.providers.perplexity import PerplexitySearch
 
 
 def _secret(name: str) -> str:
@@ -21,3 +23,8 @@ def build() -> dict[str, ModelProvider]:
     if url := os.environ.get("LOCAL_MODEL_URL"):
         providers["local"] = OpenAICompatibleProvider("local", "not-needed", url)
     return providers
+
+
+def build_search() -> PerplexitySearch | None:
+    key = _secret("PERPLEXITY_API_KEY_FILE")
+    return PerplexitySearch(key, os.environ.get("PERPLEXITY_URL") or PERPLEXITY_URL) if key else None

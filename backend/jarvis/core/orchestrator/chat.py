@@ -1,9 +1,10 @@
-"""The main agent: answers one chat message. No tools yet."""
+"""The main agent: answers one chat message, with web sources when the user asks for them."""
 
 import asyncio
 import logging
 import time
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 
 from psycopg.types.json import Jsonb
 from psycopg_pool import AsyncConnectionPool
@@ -11,8 +12,10 @@ from psycopg_pool import AsyncConnectionPool
 from jarvis.core import budget
 from jarvis.core.model_router import router
 from jarvis.core.model_router.catalog import PRICE_VERSION, Model
+from jarvis.core.orchestrator import research
 from jarvis.core.task_manager.queue import Task, TaskFailed
 from jarvis.providers.base import Done, Message, ModelProvider, ProviderError, Request, TextDelta, Usage
+from jarvis.providers.perplexity import PerplexitySearch
 
 log = logging.getLogger("jarvis.chat")
 
@@ -25,8 +28,9 @@ TRY_NEXT = {"rate_limited", "auth", "unavailable"}
 
 SYSTEM = """You are JARVIS, a personal assistant. Answer in the language the user writes in.
 Give the answer first, then only the detail that helps. Say so when you are unsure or do not know.
-You have no tools in this version: you cannot browse the web, read files, remember other conversations \
-or act in other apps. Never claim that you did. Point out mistakes in the user's reasoning plainly."""
+You have no tools in this conversation: you cannot browse the web, read files, remember other conversations \
+or act in other apps. Never claim that you did. For fresh information, suggest turning on "Szukaj w sieci". \
+Point out mistakes in the user's reasoning plainly."""
 
 
 def _tokens(text: str) -> int:
@@ -36,13 +40,15 @@ def _tokens(text: str) -> int:
 async def _history(conn, conversation_id: str, upto: int) -> list[Message]:
     rows = await (
         await conn.execute(
-            "SELECT role, content->>'text', complete FROM messages"
+            "SELECT role, content->>'text', complete, content ? 'research' FROM messages"
             " WHERE conversation_id = %s AND id <= %s AND role IN ('user', 'assistant') ORDER BY id DESC LIMIT 200",
             (conversation_id, upto),
         )
     ).fetchall()
     picked, size = [], 0
-    for role, text, complete in rows:
+    for role, text, complete, cited in rows:
+        if cited:
+            text = research.without_citations(text)
         size += len(text)
         if picked and size > HISTORY_CHARS:
             break
@@ -53,11 +59,19 @@ async def _history(conn, conversation_id: str, upto: int) -> list[Message]:
     return picked
 
 
+@dataclass(frozen=True)
+class Prompt:
+    system: str
+    messages: list[Message]
+    purpose: str = "chat"  # chat, research or search_query; only the first two are shown and saved as an answer
+    sources: int = 0
+
+
 class _Answer:
     """Collects the text and writes it to the event log in small batches."""
 
-    def __init__(self, pool: AsyncConnectionPool, task_id: str):
-        self.pool, self.task_id, self.text = pool, task_id, ""
+    def __init__(self, pool: AsyncConnectionPool, task_id: str, shown: bool):
+        self.pool, self.task_id, self.shown, self.text = pool, task_id, shown, ""
         self._sent, self._last = 0, 0.0
 
     async def add(self, text: str) -> None:
@@ -66,7 +80,7 @@ class _Answer:
             await self.flush()
 
     async def flush(self) -> None:
-        if len(self.text) > self._sent:
+        if self.shown and len(self.text) > self._sent:
             await emit(self.pool, self.task_id, "text.delta", {"text": self.text[self._sent :]})
             self._sent, self._last = len(self.text), time.monotonic()
 
@@ -78,14 +92,52 @@ async def emit(pool: AsyncConnectionPool, task_id: str, kind: str, data: dict) -
         )
 
 
-def make_handler(pool: AsyncConnectionPool, providers: dict[str, ModelProvider]) -> Callable[[Task], Awaitable[dict]]:
+def make_handler(
+    pool: AsyncConnectionPool, providers: dict[str, ModelProvider], searcher: PerplexitySearch | None = None
+) -> Callable[[Task], Awaitable[dict]]:
     async def handle(task: Task) -> dict:
         async with pool.connection() as conn:
             messages = await _history(conn, task.conversation_id, task.input["message_id"])
             healthy = await (await conn.execute("SELECT provider FROM provider_status WHERE state = 'ok'")).fetchall()
         # A second attempt starts the answer again, so the client must drop what it has.
         await emit(pool, task.id, "text.reset", {})
-        candidates = router.choose(messages[-1].text, task.input.get("model"), {row[0] for row in healthy})
+        override, names = task.input.get("model"), {row[0] for row in healthy}
+        question = messages[-1].text
+        if not task.input.get("research"):
+            result, _ = await ask(task, router.choose(question, override, names), Prompt(SYSTEM, messages))
+            return result
+
+        if not searcher:
+            raise TaskFailed("search_not_configured")
+        found = await research.stored(pool, task)
+        if not found:
+            queries = await write_queries(task, router.choose("", override, names), messages)
+            await emit(pool, task.id, "search.started", {"queries": queries})
+            found = await research.search(pool, searcher, task, queries)
+        await emit(pool, task.id, "search.finished", {"queries": found.queries, "sources": len(found.sources)})
+        messages[-1] = Message("user", research.with_sources(question, found.sources))
+        system = research.ANSWER_SYSTEM.format(today=research.today())
+        prompt = Prompt(system, messages, "research", len(found.sources))
+        result, _ = await ask(task, router.choose(question, override, names, research=True), prompt)
+        return result
+
+    async def write_queries(task: Task, candidates: list[tuple[Model, str]], messages: list[Message]) -> list[str]:
+        recent = messages[-5:]
+        while recent[0].role != "user":
+            recent.pop(0)
+        prompt = Prompt(research.QUERY_SYSTEM.format(today=research.today()), recent, "search_query")
+        try:
+            _, text = await ask(task, candidates, prompt)
+            if queries := research.parse_queries(text):
+                return queries
+        except TaskFailed as e:
+            if e.code.startswith("budget_exceeded") or e.code == "no_model":
+                raise
+            log.warning("no search queries: %s", e.code)
+        return [" ".join(messages[-1].text.split())[: research.QUERY_CHARS]]
+
+    async def ask(task: Task, candidates: list[tuple[Model, str]], prompt: Prompt) -> tuple[dict, str]:
+        """Try the models in order. Returns the result for the task and the text."""
         failed = None
         for model, reason in candidates:
             if model.provider not in providers:
@@ -93,7 +145,7 @@ def make_handler(pool: AsyncConnectionPool, providers: dict[str, ModelProvider])
             if failed:
                 reason = f"fallback:{failed}"
             try:
-                return await _answer(pool, providers[model.provider], task, model, reason, messages)
+                return await _answer(pool, providers[model.provider], task, model, reason, prompt)
             except ProviderError as e:
                 log.warning("%s failed: %s", model.id, e)
                 if e.code not in TRY_NEXT:
@@ -110,10 +162,11 @@ async def _answer(
     task: Task,
     model: Model,
     reason: str,
-    messages: list[Message],
-) -> dict:
+    prompt: Prompt,
+) -> tuple[dict, str]:
+    shown = prompt.purpose != "search_query"
     max_output = MAX_OUTPUT[model.tier]
-    prompt_tokens = _tokens(SYSTEM) + sum(_tokens(m.text) for m in messages)
+    prompt_tokens = _tokens(prompt.system) + sum(_tokens(m.text) for m in prompt.messages)
     # The whole prompt could be a cache write, the most expensive kind of input.
     worst_case = model.cost(Usage(cache_write_tokens=prompt_tokens, output_tokens=max_output))
     try:
@@ -121,12 +174,14 @@ async def _answer(
             await budget.reserve(conn, task.id, task.user_id, worst_case)
     except budget.BudgetExceeded as e:
         raise TaskFailed(f"budget_exceeded_{e}") from e
-    await emit(pool, task.id, "route.selected", {"provider": model.provider, "model": model.label, "reason": reason})
+    if shown:
+        route = {"provider": model.provider, "model": model.label, "reason": reason}
+        await emit(pool, task.id, "route.selected", route)
 
-    answer = _Answer(pool, task.id)
+    answer = _Answer(pool, task.id, shown)
     started, first, usage, outcome = time.monotonic(), None, None, "error"
     try:
-        async for event in provider.stream(Request(model.id, SYSTEM, messages, max_output)):
+        async for event in provider.stream(Request(model.id, prompt.system, prompt.messages, max_output)):
             if isinstance(event, TextDelta):
                 first = first or time.monotonic()
                 await answer.add(event.text)
@@ -150,12 +205,12 @@ async def _answer(
     finally:
         # shield: a second cancel must not lose the bill or the partial answer
         await asyncio.shield(
-            _close(pool, task, model, reason, answer.text, outcome, usage, prompt_tokens, started, first)
+            _close(pool, task, model, reason, prompt, answer.text, outcome, usage, prompt_tokens, started, first)
         )
-    return {"outcome": outcome, "model": model.id, "complete": complete}
+    return {"outcome": outcome, "model": model.id, "complete": complete}, answer.text
 
 
-async def _close(pool, task, model, reason, text, outcome, usage, prompt_tokens, started, first) -> None:
+async def _close(pool, task, model, reason, prompt, text, outcome, usage, prompt_tokens, started, first) -> None:
     """Save the call, its cost and the answer in one transaction."""
     if usage:
         cost = model.cost(usage)
@@ -172,12 +227,13 @@ async def _close(pool, task, model, reason, text, outcome, usage, prompt_tokens,
         await conn.execute(
             "INSERT INTO model_calls (task_id, correlation_id, provider, model, purpose, route_reason, input_tokens,"
             " cached_tokens, output_tokens, cost_microusd, price_version, first_token_ms, total_ms, outcome)"
-            " VALUES (%s, %s, %s, %s, 'chat', %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+            " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
             (
                 task.id,
                 task.correlation_id,
                 model.provider,
                 model.id,
+                prompt.purpose,
                 reason,
                 usage and usage.input_tokens + usage.cache_write_tokens + usage.cached_tokens,
                 usage and usage.cached_tokens,
@@ -189,11 +245,14 @@ async def _close(pool, task, model, reason, text, outcome, usage, prompt_tokens,
                 outcome,
             ),
         )
-        if text:
+        if text and prompt.purpose != "search_query":
+            content = {"text": text, "model": model.label}
+            if prompt.sources:
+                content = {**content, "text": research.check_citations(text, prompt.sources), "research": True}
             # Only the current attempt may write the answer.
             await conn.execute(
                 "INSERT INTO messages (conversation_id, role, content, complete, task_id)"
                 " SELECT conversation_id, 'assistant', %s, %s, id FROM tasks WHERE id = %s AND attempt = %s"
                 " ON CONFLICT (task_id) DO UPDATE SET content = excluded.content, complete = excluded.complete",
-                (Jsonb({"text": text, "model": model.label}), outcome in ("ok", "refused"), task.id, task.attempt),
+                (Jsonb(content), outcome in ("ok", "refused"), task.id, task.attempt),
             )

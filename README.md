@@ -3,11 +3,12 @@
 A personal AI assistant with one task ledger, one approval policy, memory with sources, and a hard spending limit.
 Design documents are in [docs/](docs/), starting with the [roadmap](docs/IMPLEMENTATION_ROADMAP.md).
 
-**Status: slice 1.** You can chat with Anthropic, OpenAI and local models. JARVIS picks a cheap or a strong model, or you choose one.
+**Status: slice 2.** You can chat with Anthropic, OpenAI and local models. JARVIS picks a cheap or a strong model, or you choose one.
 Each answer shows the model, the reason and the cost, and a daily limit stops paid calls.
-Web research, memory, voice and agents are not built yet.
+Turn on "Szukaj w sieci" and the answer rests on web sources that you can open next to it.
+Memory, voice and agents are not built yet.
 
-Tested with a fake model only: no call to a real provider has been made yet.
+Tested with fake providers only: no call to a real model or to Perplexity has been made yet.
 
 ## Start
 
@@ -23,12 +24,13 @@ Set `JARVIS_PORT` to use another port.
 
 ## Connect a model
 
-Use one of these. Keys stay on your computer, in `secrets/`, which git ignores.
+Use at least one model. Keys stay on your computer, in `secrets/`, which git ignores.
 
 | Provider | How |
 |---|---|
 | Anthropic | Paste an [API key](https://platform.claude.com/settings/keys) into `secrets/anthropic_api_key` |
 | OpenAI | Paste an [API key](https://platform.openai.com/api-keys) into `secrets/openai_api_key` |
+| Perplexity, for web search | Paste an [API key](https://console.perplexity.ai/project/keys) into `secrets/perplexity_api_key`. $5 per 1,000 searches, plus the model. |
 | LM Studio | Load a model, start its server on port 1234, and pick "Lokalny" in the chat. Free, never chosen automatically. |
 
 Run `scripts/start.sh` again after changing a key. An API key is billed separately from a ChatGPT or Claude subscription.
@@ -66,7 +68,7 @@ npm run build
 |---|---|
 | `backend/jarvis/api` | HTTP API, login, health |
 | `backend/jarvis/core` | Task queue, chat, model choice, budget, passwords, audit |
-| `backend/jarvis/providers` | Anthropic, OpenAI and LM Studio |
+| `backend/jarvis/providers` | Anthropic, OpenAI, LM Studio and Perplexity |
 | `backend/jarvis/database` | Migrations. Never edit one that was applied; add a new file. |
 | `backend/jarvis/worker.py` | Runs queued tasks |
 | `apps/web` | Next.js app |

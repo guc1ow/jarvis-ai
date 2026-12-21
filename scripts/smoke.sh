@@ -3,8 +3,8 @@
 export JARVIS_PROJECT=jarvis-smoke JARVIS_PORT="${JARVIS_PORT:-3999}"
 TMP="$(mktemp -d)"
 export JARVIS_SECRETS="$TMP/secrets" JARVIS_BACKUPS="$TMP/backups"
-# A fake model runs inside the worker container.
-export LOCAL_MODEL_URL=http://127.0.0.1:1234/v1
+# A fake model and a fake search run inside the worker container.
+export LOCAL_MODEL_URL=http://127.0.0.1:1234/v1 PERPLEXITY_URL=http://127.0.0.1:1234
 source "$(dirname "${BASH_SOURCE[0]}")/_common.sh"
 trap 'dc --profile tools down -v --remove-orphans >/dev/null 2>&1; rm -rf "$TMP"' EXIT
 
@@ -24,6 +24,8 @@ ready() {
   echo timeout
 }
 
+mkdir -p "$JARVIS_SECRETS"
+echo fake >"$JARVIS_SECRETS/perplexity_api_key"
 "$ROOT/scripts/start.sh" </dev/null
 printf 'owner\n%s\n%s\n' "$PASSWORD" "$PASSWORD" | dc run --rm --no-deps -T api python -m jarvis.create_owner 2>/dev/null >/dev/null
 
@@ -45,6 +47,10 @@ expect "answer arrives while it is written" "$(api -N -m 3 "$events" | grep -c '
 expect "and ends after a reconnect" "$(api -N -m 20 "$events" | grep -c '"status": "succeeded"')" 1
 expect "answer, model and cost are saved" \
   "$(api "$chat" | grep -c '"text":"To jest \*\*testowa\*\* odpowiedź.*"route_reason":"user_override","cost_microusd":0')" 1
+events="$URL$(api -X POST "$chat" -H 'idempotency-key: smoke-test-2' -d '{"text":"szukaj","model":"local","research":true}' | field events_url)"
+expect "research finishes" "$(api -N -m 30 "$events" | grep -c '"status": "succeeded"')" 1
+source="$(api "$chat" | grep -oE '"id":"[^"]+","url":"https://b.example/' | field id)"
+expect "a cited source opens" "$(api "$URL/api/v1/sources/$source" | grep -c '"published_on":null.*Tekst drugiej strony')" 1
 expect "the API cannot see the model keys" "$(dc exec -T api ls /run/secrets | tr '\n' ' ')" "db_app_password "
 
 "$ROOT/scripts/backup.sh"

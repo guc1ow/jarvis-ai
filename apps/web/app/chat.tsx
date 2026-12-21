@@ -6,6 +6,7 @@ import remarkGfm from "remark-gfm";
 import { ApiError, call, loggedOut, message, type User } from "./api";
 
 type Conversation = { id: string; title: string | null };
+type Source = { id: string; position: number; url: string; title: string; published_on: string | null; query: string };
 type Message = {
   id: number;
   role: "user" | "assistant";
@@ -14,10 +15,11 @@ type Message = {
   model: string | null;
   route_reason: string | null;
   cost_microusd: number | null;
+  sources: Source[] | null;
 };
 type Model = { id: string; label: string; state: string };
 type Usage = { spent_microusd: number; daily_limit_microusd: number };
-type Live = { taskId: string; text: string; model?: string; reason?: string };
+type Live = { taskId: string; text: string; model?: string; reason?: string; queries?: string[] };
 
 const NO_MODEL =
   "Żaden model nie jest podłączony. Wklej klucz do pliku secrets/anthropic_api_key albo secrets/openai_api_key " +
@@ -32,6 +34,13 @@ const FAILED: Record<string, string> = {
   provider_bad_request: "Dostawca nie przyjął tego zapytania. Wybierz inny model albo zacznij nową rozmowę.",
   provider_interrupted: "Połączenie z modelem zerwało się w trakcie odpowiedzi.",
   no_model: NO_MODEL,
+  search_not_configured:
+    "Wyszukiwanie nie ma klucza. Wklej klucz Perplexity do pliku secrets/perplexity_api_key i uruchom scripts/start.sh.",
+  search_auth: "Perplexity odrzuciło klucz albo skończyły się środki na koncie.",
+  search_rate_limited: "Perplexity ogranicza liczbę zapytań. Spróbuj za chwilę.",
+  search_unavailable: "Wyszukiwarka nie odpowiada, więc nie ma odpowiedzi. Spróbuj za chwilę.",
+  search_bad_request: "Wyszukiwarka nie przyjęła zapytania. Napisz pytanie inaczej.",
+  search_empty: "Wyszukiwarka nic nie znalazła. Napisz pytanie inaczej.",
   refused: "Model odmówił odpowiedzi.",
   empty_answer: "Model zwrócił pustą odpowiedź.",
   timeout: "Odpowiedź trwała za długo i została przerwana.",
@@ -49,6 +58,7 @@ const REASONS: Record<string, string> = {
   short_chat: "krótka rozmowa",
   long_message: "długa wiadomość",
   hard_work: "trudniejsze zadanie",
+  research: "szukanie w sieci",
   no_cheap_model: "tani model niedostępny",
   no_strong_model: "mocny model niedostępny",
 };
@@ -64,9 +74,37 @@ function usd(micro: number) {
   return (micro / 1e6).toLocaleString("pl-PL", { style: "currency", currency: "USD", minimumFractionDigits: digits });
 }
 
+const CITE = "#cite-";
+const hostOf = (url: string) => (URL.canParse(url) ? new URL(url).host : "");
+
+function showSource(id: string) {
+  const el = document.getElementById(`source-${id}`) as HTMLDetailsElement | null;
+  if (!el) return;
+  el.closest<HTMLDetailsElement>("details.sources")!.open = true;
+  el.open = true;
+  el.scrollIntoView({ block: "nearest" });
+  el.querySelector("summary")?.focus({ preventScroll: true });
+}
+
+// Turns [1] into a link to its source, but not inside code.
+function withLinks(text: string, sources: Source[]) {
+  return text.replace(/```[\s\S]*?(?:```|$)|`[^`\n]*`|\[(\d{1,3})\](?!\()/g, (all, n) => {
+    const source = n && sources.find((s) => s.position === Number(n));
+    return source ? `[${n}](${CITE}${source.id})` : all;
+  });
+}
+
 // Always shows where a link really goes: its text comes from a model and could say anything.
 function Link({ href = "", children }: { href?: string; children?: React.ReactNode }) {
-  const host = URL.canParse(href) ? new URL(href).host : "";
+  if (href.startsWith(CITE)) {
+    const id = href.slice(CITE.length);
+    return (
+      <button className="cite" aria-label={`Źródło ${children}`} onClick={() => showSource(id)}>
+        {children}
+      </button>
+    );
+  }
+  const host = hostOf(href);
   return (
     <a href={href} target="_blank" rel="noopener noreferrer">
       {children}
@@ -86,13 +124,60 @@ const markdown: Components = {
   ),
 };
 
-function Answer({ text }: { text: string }) {
+function Answer({ text, sources = [] }: { text: string; sources?: Source[] | null }) {
   return (
     <div className="answer">
       <Markdown remarkPlugins={[remarkGfm]} components={markdown}>
-        {text}
+        {withLinks(text, sources ?? [])}
       </Markdown>
     </div>
+  );
+}
+
+function Sources({ items }: { items: Source[] }) {
+  return (
+    <details className="sources">
+      <summary>Źródła ({items.length})</summary>
+      <p className="muted">Zapytania wysłane do Perplexity: {items[0].query.split("\n").join(" · ")}</p>
+      <ol>
+        {items.map((s) => (
+          <SourceItem key={s.id} source={s} />
+        ))}
+      </ol>
+    </details>
+  );
+}
+
+function SourceItem({ source }: { source: Source }) {
+  const [excerpt, setExcerpt] = useState<string>();
+
+  async function load(open: boolean) {
+    if (!open || excerpt) return;
+    try {
+      setExcerpt((await call<{ excerpt: string }>(`/sources/${source.id}`)).excerpt);
+    } catch (e) {
+      setExcerpt(message(e));
+    }
+  }
+
+  return (
+    <li value={source.position}>
+      <details id={`source-${source.id}`} onToggle={(e) => load(e.currentTarget.open)}>
+        <summary>
+          {source.title}
+          <span className="muted">
+            {" "}
+            {hostOf(source.url)} · {source.published_on ?? "data nieznana"}
+          </span>
+        </summary>
+        <p>
+          <a href={source.url} target="_blank" rel="noopener noreferrer">
+            Otwórz stronę
+          </a>
+        </p>
+        <blockquote>{excerpt ?? "Wczytuję…"}</blockquote>
+      </details>
+    </li>
   );
 }
 
@@ -106,6 +191,8 @@ export function Chat({ user, onLogout }: { user: User; onLogout: () => void }) {
   const [error, setError] = useState("");
   const [models, setModels] = useState<Model[]>([]);
   const [model, setModel] = useState("");
+  const [search, setSearch] = useState("unknown");
+  const [research, setResearch] = useState(false);
   const [usage, setUsage] = useState<Usage>();
   const [system, setSystem] = useState<string>();
   const [text, setText] = useState("");
@@ -135,7 +222,13 @@ export function Chat({ user, onLogout }: { user: User; onLogout: () => void }) {
   useEffect(() => {
     const check = async () => {
       void loadUsage();
-      call<{ items: Model[] }>("/models").then((r) => setModels(r.items), () => {});
+      call<{ items: Model[]; search: string }>("/models").then(
+        (r) => {
+          setModels(r.items);
+          setSearch(r.search);
+        },
+        () => {},
+      );
       try {
         // 503 also carries the details
         const ready = await (await fetch("/api/v1/health/ready")).json();
@@ -178,6 +271,11 @@ export function Chat({ user, onLogout }: { user: User; onLogout: () => void }) {
       // The browser reconnects by itself and sends the last event id.
       source = new EventSource(`/api/v1/tasks/${taskId}/events`);
       source.addEventListener("text.reset", () => change((l) => ({ ...l, text: "" })));
+      source.addEventListener("search.started", (e) => {
+        const { queries } = JSON.parse(e.data);
+        change((l) => ({ ...l, queries }));
+      });
+      source.addEventListener("search.finished", () => change((l) => ({ ...l, queries: undefined })));
       source.addEventListener("route.selected", (e) => {
         const { model, reason } = JSON.parse(e.data);
         change((l) => ({ ...l, model, reason }));
@@ -233,7 +331,7 @@ export function Chat({ user, onLogout }: { user: User; onLogout: () => void }) {
         id = (await call<Conversation>("/conversations", { method: "POST", user })).id;
         setCurrent(id);
       }
-      const payload = { text: body, model: model || null };
+      const payload = { text: body, model: model || null, research: research && search !== "not_configured" };
       // The same key on a retry: if only the reply got lost, the message is not sent twice.
       const fingerprint = JSON.stringify([id, payload]);
       if (unsent.current.body !== fingerprint) unsent.current = { body: fingerprint, key: crypto.randomUUID() };
@@ -385,7 +483,8 @@ export function Chat({ user, onLogout }: { user: User; onLogout: () => void }) {
               </p>
             ) : (
               <article key={m.id}>
-                <Answer text={m.text} />
+                <Answer text={m.text} sources={m.sources} />
+                {m.sources && <Sources items={m.sources} />}
                 <Meta model={m.model} reason={m.route_reason} cost={m.cost_microusd} incomplete={!m.complete} />
               </article>
             ),
@@ -397,7 +496,7 @@ export function Chat({ user, onLogout }: { user: User; onLogout: () => void }) {
             </article>
           )}
           <p role="status" className="muted">
-            {live ? "JARVIS odpowiada…" : ""}
+            {live ? (live.queries ? `Szukam: ${live.queries.join(" · ")}` : "JARVIS odpowiada…") : ""}
           </p>
           <p role="alert" className="error">
             {failed || (unanswered && !busy ? "Ta wiadomość nie ma odpowiedzi." : "")}
@@ -438,6 +537,15 @@ export function Chat({ user, onLogout }: { user: User; onLogout: () => void }) {
                 </option>
               ))}
             </select>
+            <label className="check">
+              <input
+                type="checkbox"
+                checked={research && search !== "not_configured"}
+                disabled={search === "not_configured"}
+                onChange={(e) => setResearch(e.target.checked)}
+              />
+              Szukaj w sieci{search === "not_configured" && " (brak klucza)"}
+            </label>
             {live ? (
               <button type="button" onClick={() => act(`/tasks/${live.taskId}/cancel`, "POST")}>
                 Zatrzymaj

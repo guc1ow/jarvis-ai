@@ -12,12 +12,14 @@ HARD_WORK = re.compile(
 )
 
 
-def choose(text: str, override: str | None, healthy: set[str]) -> list[tuple[Model, str]]:
+def choose(text: str, override: str | None, healthy: set[str], research: bool = False) -> list[tuple[Model, str]]:
     """Models to try in order, each with the reason that is stored and shown."""
     if override:
         # The user's choice is never swapped for another model.
         return [(MODELS[override], "user_override")]
-    if len(text) > LONG_TEXT:
+    if research:
+        tier, why = "strong", "research"
+    elif len(text) > LONG_TEXT:
         tier, why = "strong", "long_message"
     elif HARD_WORK.search(text):
         tier, why = "strong", "hard_work"

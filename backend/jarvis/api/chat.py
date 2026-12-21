@@ -31,6 +31,7 @@ class NewMessage(BaseModel):
     text: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=20_000)]
     model: str | None = Field(None, max_length=100)
     input_mode: Literal["text"] = "text"
+    research: bool = False  # search the web first; the search query goes to Perplexity
 
 
 @router.get("/conversations")
@@ -88,6 +89,12 @@ async def delete_conversation(conversation_id: UUID, user: User, request: Reques
         await _own_conversation(conn, conversation_id, user)
         if await _active_task(conn, conversation_id):
             raise ApiError(409, "conflict", "Stop the running answer first.")
+        # Search queries repeat what the user asked, so they go too, unless a memory rests on the source.
+        await conn.execute(
+            "DELETE FROM sources s USING tasks t WHERE t.id = s.task_id AND t.conversation_id = %s"
+            " AND NOT EXISTS (SELECT 1 FROM memory_sources m WHERE m.source_id = s.id)",
+            (conversation_id,),
+        )
         await conn.execute("DELETE FROM conversations WHERE id = %s", (conversation_id,))
         await audit(
             conn,
@@ -106,17 +113,22 @@ async def list_messages(conversation_id: UUID, user: User, request: Request) -> 
         await _own_conversation(conn, conversation_id, user)
         rows = await (
             await conn.execute(
-                "SELECT m.id, m.role, m.content->>'text', m.complete, m.content->>'model', c.route_reason, c.cost"
+                "SELECT m.id, m.role, m.content->>'text', m.complete, m.content->>'model', c.route_reason, c.cost,"
+                " s.items"
                 " FROM messages m LEFT JOIN LATERAL ("
                 "   SELECT (array_agg(route_reason ORDER BY id DESC))[1] AS route_reason,"
                 "     CASE WHEN bool_and(cost_microusd IS NOT NULL) THEN sum(cost_microusd)::bigint END AS cost"
                 "   FROM model_calls WHERE task_id = m.task_id) c ON true"
+                " LEFT JOIN LATERAL ("
+                "   SELECT jsonb_agg(jsonb_build_object('id', id, 'position', position, 'url', url, 'title', title,"
+                "     'published_on', published_on, 'query', query) ORDER BY position) AS items"
+                "   FROM sources WHERE task_id = m.task_id) s ON true"
                 " WHERE m.conversation_id = %s ORDER BY m.id DESC LIMIT 200",
                 (conversation_id,),
             )
         ).fetchall()
         active = await _active_task(conn, conversation_id)
-    keys = ("id", "role", "text", "complete", "model", "route_reason", "cost_microusd")
+    keys = ("id", "role", "text", "complete", "model", "route_reason", "cost_microusd", "sources")
     return {"items": [dict(zip(keys, r, strict=True)) for r in reversed(rows)], "active_task_id": active}
 
 
@@ -168,7 +180,14 @@ async def send_message(
                         conversation_id,
                         correlation_id.get(),
                         idempotency_key,
-                        Jsonb({"message_id": message_id, "model": body.model, "request_sha256": digest}),
+                        Jsonb(
+                            {
+                                "message_id": message_id,
+                                "model": body.model,
+                                "research": body.research,
+                                "request_sha256": digest,
+                            }
+                        ),
                         TASK_BUDGET,
                         TIMEOUT,
                     ),
@@ -182,6 +201,22 @@ async def send_message(
 
 def _accepted(task_id: UUID, message_id: int) -> dict:
     return {"message_id": message_id, "task_id": task_id, "events_url": f"/api/v1/tasks/{task_id}/events"}
+
+
+@router.get("/sources/{source_id}")
+async def get_source(source_id: UUID, user: User, request: Request) -> dict:
+    """The text that the answer was based on."""
+    async with request.app.state.pool.connection() as conn:
+        row = await (
+            await conn.execute(
+                "SELECT s.id, s.url, s.title, s.published_on, s.retrieved_at, s.excerpt FROM sources s"
+                " JOIN tasks t ON t.id = s.task_id WHERE s.id = %s AND t.user_id = %s",
+                (source_id, user["id"]),
+            )
+        ).fetchone()
+    if not row:
+        raise ApiError(404, "not_found", NOT_FOUND)
+    return dict(zip(("id", "url", "title", "published_on", "retrieved_at", "excerpt"), row, strict=True))
 
 
 @router.get("/tasks/{task_id}")
