@@ -1,0 +1,24 @@
+[project]
+name = "jarvis"
+version = "0.1.0"
+requires-python = ">=3.13"
+dependencies = [
+  "argon2-cffi==25.1.0",
+  "fastapi==0.168.4",
+  "psycopg[binary,pool]==3.3.10",
+  "uvicorn==0.58.0",
+]
+
+[dependency-groups]
+dev = ["httpx==0.29.0", "pytest==9.2.0", "ruff==0.17.8"]
+
+[tool.ruff]
+line-length = 120
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "S", "ASYNC"]
+per-file-ignores = { "tests/*" = ["S"] }
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
