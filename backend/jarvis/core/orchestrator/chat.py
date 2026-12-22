@@ -10,6 +10,7 @@ from psycopg.types.json import Jsonb
 from psycopg_pool import AsyncConnectionPool
 
 from jarvis.core import budget
+from jarvis.core.memory import notes
 from jarvis.core.model_router import router
 from jarvis.core.model_router.catalog import PRICE_VERSION, Model
 from jarvis.core.orchestrator import research
@@ -20,6 +21,7 @@ from jarvis.providers.perplexity import PerplexitySearch
 log = logging.getLogger("jarvis.chat")
 
 HISTORY_CHARS = 60_000
+SHOWN = {"chat", "research"}
 MAX_OUTPUT = {"cheap": 4096, "strong": 8192, "max": 8192, "local": 4096}
 FLUSH_SECONDS = 0.1
 # Characters per token. Low on purpose: Polish needs more tokens than English, and a reservation must not be too small.
@@ -28,8 +30,11 @@ TRY_NEXT = {"rate_limited", "auth", "unavailable"}
 
 SYSTEM = """You are JARVIS, a personal assistant. Answer in the language the user writes in.
 Give the answer first, then only the detail that helps. Say so when you are unsure or do not know.
-You have no tools in this conversation: you cannot browse the web, read files, remember other conversations \
-or act in other apps. Never claim that you did. For fresh information, suggest turning on "Szukaj w sieci". \
+You have no tools in this conversation: you cannot browse the web, read files or act in other apps. \
+Never claim that you did. You know other conversations only from the saved notes that come with a message. \
+When the user asks you to remember something, say that a note becomes permanent once they approve it, and that \
+"Zapamiętaj" under an answer prepares one; never say it is saved. \
+For fresh information, suggest turning on "Szukaj w sieci". \
 Point out mistakes in the user's reasoning plainly."""
 
 
@@ -63,8 +68,14 @@ async def _history(conn, conversation_id: str, upto: int) -> list[Message]:
 class Prompt:
     system: str
     messages: list[Message]
-    purpose: str = "chat"  # chat, research or search_query; only the first two are shown and saved as an answer
+    purpose: str = "chat"  # SHOWN ones are streamed and saved as an answer, the others are internal
     sources: int = 0
+    memories: tuple[notes.Note, ...] = ()
+
+
+async def _healthy(conn) -> set[str]:
+    rows = await (await conn.execute("SELECT provider FROM provider_status WHERE state = 'ok'")).fetchall()
+    return {row[0] for row in rows}
 
 
 class _Answer:
@@ -96,29 +107,63 @@ def make_handler(
     pool: AsyncConnectionPool, providers: dict[str, ModelProvider], searcher: PerplexitySearch | None = None
 ) -> Callable[[Task], Awaitable[dict]]:
     async def handle(task: Task) -> dict:
+        if task.agent == "memory":
+            await remember(task, task.input["message_id"])
+            return {"outcome": "ok"}
+        result = await reply(task)
+        async with pool.connection() as conn:
+            question, answer_id = await (
+                await conn.execute(
+                    "SELECT q.content->>'text', a.id FROM messages q, messages a WHERE q.id = %s AND a.task_id = %s",
+                    (task.input["message_id"], task.id),
+                )
+            ).fetchone()
+        if notes.REMEMBER.match(question):
+            await remember(task, answer_id)
+        return result
+
+    async def remember(task: Task, message_id: int) -> None:
+        await emit(pool, task.id, "memory.drafting", {})
+        async with pool.connection() as conn:
+            text = await notes.transcript(conn, task.conversation_id, message_id)
+            healthy = await _healthy(conn)
+        prompt = Prompt(notes.DRAFT_SYSTEM, [Message("user", f"Transcript:\n\n{text}")], "note_draft")
+        _, draft = await ask(task, router.choose("", task.input.get("model"), healthy), prompt)
+        async with pool.connection() as conn:
+            await notes.propose(conn, task, message_id, draft)
+
+    async def reply(task: Task) -> dict:
         async with pool.connection() as conn:
             messages = await _history(conn, task.conversation_id, task.input["message_id"])
-            healthy = await (await conn.execute("SELECT provider FROM provider_status WHERE state = 'ok'")).fetchall()
+            healthy = await _healthy(conn)
+            project = await (
+                await conn.execute("SELECT project_id FROM conversations WHERE id = %s", (task.conversation_id,))
+            ).fetchone()
+            # The message before gives the topic when the last one is only "and how much?"
+            topic = " ".join([m.text for m in messages if m.role == "user"][-2:])
+            known = await notes.recall(conn, task.user_id, project[0], topic)
         # A second attempt starts the answer again, so the client must drop what it has.
         await emit(pool, task.id, "text.reset", {})
-        override, names = task.input.get("model"), {row[0] for row in healthy}
+        override = task.input.get("model")
         question = messages[-1].text
         if not task.input.get("research"):
-            result, _ = await ask(task, router.choose(question, override, names), Prompt(SYSTEM, messages))
+            messages[-1] = Message("user", notes.with_notes(question, known))
+            prompt = Prompt(SYSTEM, messages, memories=tuple(known))
+            result, _ = await ask(task, router.choose(question, override, healthy), prompt)
             return result
 
         if not searcher:
             raise TaskFailed("search_not_configured")
         found = await research.stored(pool, task)
         if not found:
-            queries = await write_queries(task, router.choose("", override, names), messages)
+            queries = await write_queries(task, router.choose("", override, healthy), messages)
             await emit(pool, task.id, "search.started", {"queries": queries})
             found = await research.search(pool, searcher, task, queries)
         await emit(pool, task.id, "search.finished", {"queries": found.queries, "sources": len(found.sources)})
-        messages[-1] = Message("user", research.with_sources(question, found.sources))
+        messages[-1] = Message("user", notes.with_notes(research.with_sources(question, found.sources), known))
         system = research.ANSWER_SYSTEM.format(today=research.today())
-        prompt = Prompt(system, messages, "research", len(found.sources))
-        result, _ = await ask(task, router.choose(question, override, names, research=True), prompt)
+        prompt = Prompt(system, messages, "research", len(found.sources), tuple(known))
+        result, _ = await ask(task, router.choose(question, override, healthy, research=True), prompt)
         return result
 
     async def write_queries(task: Task, candidates: list[tuple[Model, str]], messages: list[Message]) -> list[str]:
@@ -164,7 +209,7 @@ async def _answer(
     reason: str,
     prompt: Prompt,
 ) -> tuple[dict, str]:
-    shown = prompt.purpose != "search_query"
+    shown = prompt.purpose in SHOWN
     max_output = MAX_OUTPUT[model.tier]
     prompt_tokens = _tokens(prompt.system) + sum(_tokens(m.text) for m in prompt.messages)
     # The whole prompt could be a cache write, the most expensive kind of input.
@@ -245,8 +290,10 @@ async def _close(pool, task, model, reason, prompt, text, outcome, usage, prompt
                 outcome,
             ),
         )
-        if text and prompt.purpose != "search_query":
+        if text and prompt.purpose in SHOWN:
             content = {"text": text, "model": model.label}
+            if prompt.memories:
+                content["memories"] = [{"id": n.id, "title": n.title} for n in prompt.memories]
             if prompt.sources:
                 content = {**content, "text": research.check_citations(text, prompt.sources), "research": True}
             # Only the current attempt may write the answer.

@@ -4,6 +4,8 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 export JARVIS_SECRETS="${JARVIS_SECRETS:-$ROOT/secrets}"
 BACKUPS="${JARVIS_BACKUPS:-$ROOT/backups}"
 
+export JARVIS_UID="$(id -u)"
+
 dc() { docker compose -f "$ROOT/infrastructure/compose.yaml" "$@"; }
 sql() { dc exec -T postgres psql -U jarvis_owner -d "$1" -v ON_ERROR_STOP=1 -qAtc "$2"; }
 

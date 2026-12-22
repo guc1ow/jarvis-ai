@@ -1,11 +1,15 @@
 import asyncio
 import logging
+import os
 import signal
 import socket
+from pathlib import Path
 
 import psycopg
 from psycopg_pool import AsyncConnectionPool
 
+from jarvis.core.memory import sync
+from jarvis.core.memory.vault import Vault
 from jarvis.core.orchestrator import chat
 from jarvis.core.task_manager import queue
 from jarvis.core.task_manager.queue import Handler, Task, TaskFailed
@@ -140,7 +144,9 @@ async def main() -> None:
         jobs = [asyncio.create_task(_housekeeping(pool, socket.gethostname()))]
         providers, searcher = registry.build(), registry.build_search()
         jobs.append(asyncio.create_task(_watch_providers(pool, providers, searcher)))
-        handlers = {"main": chat.make_handler(pool, providers, searcher)}
+        jobs.append(asyncio.create_task(sync.run(pool, Vault(Path(os.environ["VAULT_PATH"])))))
+        assistant = chat.make_handler(pool, providers, searcher)
+        handlers = {"main": assistant, "memory": assistant}
         jobs += [asyncio.create_task(_loop(pool, handlers)) for _ in range(CONCURRENCY)]
         waiter = asyncio.create_task(stop.wait())
         # A loop only ends by crashing. Exit then, so Docker restarts the worker.

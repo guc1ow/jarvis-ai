@@ -50,12 +50,16 @@ class Handler(BaseHTTPRequestHandler):
             self._start("application/json")
             self.wfile.write(json.dumps({"id": "x", "results": RESULTS}).encode())
             return
-        writing_queries = b"web search queries" in body
+        if b"web search queries" in body:
+            words = ["testowe zapytanie"]
+        elif b"private knowledge base" in body:
+            words = ["Testowa notatka\nTags: test, notatki\n\nFakt z sieci [1]."]
+        else:
+            words = ANSWER.split(" ")
         self._start("text/event-stream")
-        words = ["testowe zapytanie"] if writing_queries else ANSWER.split(" ")
         for i, word in enumerate(words):
             self._send({"choices": [{"index": 0, "delta": {"content": (" " if i else "") + word}}]})
-            time.sleep(0 if writing_queries else 4 / len(words))
+            time.sleep(4 / len(words) if len(words) > 1 else 0)
         self._send({"choices": [], "usage": {"prompt_tokens": 100, "completion_tokens": 50, "total_tokens": 150}})
         self.wfile.write(b"data: [DONE]\n\n")
 

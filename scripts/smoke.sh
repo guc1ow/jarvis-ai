@@ -2,7 +2,7 @@
 # Test the whole stack in a separate project with its own data: start, log in, backup, restore.
 export JARVIS_PROJECT=jarvis-smoke JARVIS_PORT="${JARVIS_PORT:-3999}"
 TMP="$(mktemp -d)"
-export JARVIS_SECRETS="$TMP/secrets" JARVIS_BACKUPS="$TMP/backups"
+export JARVIS_SECRETS="$TMP/secrets" JARVIS_BACKUPS="$TMP/backups" JARVIS_VAULT="$TMP/vault"
 # A fake model and a fake search run inside the worker container.
 export LOCAL_MODEL_URL=http://127.0.0.1:1234/v1 PERPLEXITY_URL=http://127.0.0.1:1234
 source "$(dirname "${BASH_SOURCE[0]}")/_common.sh"
@@ -51,6 +51,18 @@ events="$URL$(api -X POST "$chat" -H 'idempotency-key: smoke-test-2' -d '{"text"
 expect "research finishes" "$(api -N -m 30 "$events" | grep -c '"status": "succeeded"')" 1
 source="$(api "$chat" | grep -oE '"id":"[^"]+","url":"https://b.example/' | field id)"
 expect "a cited source opens" "$(api "$URL/api/v1/sources/$source" | grep -c '"published_on":null.*Tekst drugiej strony')" 1
+answer="$(api "$chat" | grep -oE '"id":[0-9]+,"role":"assistant"' | tail -1 | tr -dc 0-9)"
+events="$URL$(api -X POST "$URL/api/v1/messages/$answer/remember" | field events_url)"
+expect "a note is drafted" "$(api -N -m 30 "$events" | grep -c '"status": "succeeded"')" 1
+expect "and is not written yet" "$(find "$JARVIS_VAULT" -name '*.md' | wc -l | tr -d ' ')" 0
+note="$(api "$URL/api/v1/approvals")"
+api -o /dev/null -X POST "$URL/api/v1/approvals/$(field id <<<"$note")/decision" \
+  -d "{\"decision\":\"approve\",\"payload_sha256\":\"$(field payload_sha256 <<<"$note")\"}"
+file="$JARVIS_VAULT/03-Research/Testowa notatka.md"
+for _ in $(seq 10); do [ -s "$file" ] && break; sleep 1; done
+expect "the approved note is in the vault" "$(grep -c 'https://a.example/1' "$file")" 1
+expect "and belongs to this user" "$([ -O "$file" ] && echo yes)" yes
+expect "the API cannot see the vault" "$(dc exec -T api sh -c 'ls /vault 2>/dev/null | wc -l' | tr -d ' ')" 0
 expect "the API cannot see the model keys" "$(dc exec -T api ls /run/secrets | tr '\n' ' ')" "db_app_password "
 
 "$ROOT/scripts/backup.sh"

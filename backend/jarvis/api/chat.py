@@ -34,6 +34,10 @@ class NewMessage(BaseModel):
     research: bool = False  # search the web first; the search query goes to Perplexity
 
 
+class NewConversation(BaseModel):
+    project_id: UUID | None = None
+
+
 @router.get("/conversations")
 async def list_conversations(
     user: User, request: Request, limit: Annotated[int, Query(ge=1, le=100)] = 50, cursor: UUID | None = None
@@ -41,24 +45,31 @@ async def list_conversations(
     async with request.app.state.pool.connection() as conn:
         rows = await (
             await conn.execute(
-                "SELECT id, title, created_at FROM conversations WHERE user_id = %(u)s AND (%(c)s::uuid IS NULL"
-                " OR (created_at, id) <"
+                "SELECT id, title, created_at, project_id FROM conversations"
+                " WHERE user_id = %(u)s AND (%(c)s::uuid IS NULL OR (created_at, id) <"
                 " (SELECT created_at, id FROM conversations WHERE id = %(c)s AND user_id = %(u)s))"
                 " ORDER BY created_at DESC, id DESC LIMIT %(n)s",
                 {"u": user["id"], "c": cursor, "n": limit + 1},
             )
         ).fetchall()
-    items = [{"id": r[0], "title": r[1], "created_at": r[2]} for r in rows[:limit]]
+    items = [{"id": r[0], "title": r[1], "created_at": r[2], "project_id": r[3]} for r in rows[:limit]]
     return {"items": items, "next_cursor": items[-1]["id"] if len(rows) > limit else None}
 
 
 @router.post("/conversations", status_code=201)
-async def create_conversation(user: User, request: Request) -> dict:
+async def create_conversation(user: User, request: Request, body: NewConversation | None = None) -> dict:
+    project_id = body and body.project_id
     async with request.app.state.pool.connection() as conn:
         row = await (
-            await conn.execute("INSERT INTO conversations (user_id) VALUES (%s) RETURNING id", (user["id"],))
+            await conn.execute(
+                "INSERT INTO conversations (user_id, project_id) SELECT %(u)s, %(p)s WHERE %(p)s::uuid IS NULL"
+                " OR EXISTS (SELECT 1 FROM projects WHERE id = %(p)s AND owner_id = %(u)s) RETURNING id",
+                {"u": user["id"], "p": project_id},
+            )
         ).fetchone()
-    return {"id": row[0], "title": None}
+    if not row:
+        raise ApiError(404, "not_found", NOT_FOUND)
+    return {"id": row[0], "title": None, "project_id": project_id}
 
 
 async def _own_conversation(conn, conversation_id: UUID, user: dict) -> None:
@@ -95,6 +106,12 @@ async def delete_conversation(conversation_id: UUID, user: User, request: Reques
             " AND NOT EXISTS (SELECT 1 FROM memory_sources m WHERE m.source_id = s.id)",
             (conversation_id,),
         )
+        # Proposed notes repeat the chat too. An approved one stays, because the user asked for it.
+        await conn.execute(
+            "DELETE FROM approvals a USING tasks t WHERE t.id = a.task_id AND t.conversation_id = %s"
+            " AND a.status IN ('pending', 'rejected', 'expired')",
+            (conversation_id,),
+        )
         await conn.execute("DELETE FROM conversations WHERE id = %s", (conversation_id,))
         await audit(
             conn,
@@ -114,9 +131,10 @@ async def list_messages(conversation_id: UUID, user: User, request: Request) -> 
         rows = await (
             await conn.execute(
                 "SELECT m.id, m.role, m.content->>'text', m.complete, m.content->>'model', c.route_reason, c.cost,"
-                " s.items"
+                " s.items, m.content->'memories'"
                 " FROM messages m LEFT JOIN LATERAL ("
-                "   SELECT (array_agg(route_reason ORDER BY id DESC))[1] AS route_reason,"
+                "   SELECT (array_agg(route_reason ORDER BY id DESC) FILTER (WHERE purpose IN ('chat', 'research')))[1]"
+                "     AS route_reason,"
                 "     CASE WHEN bool_and(cost_microusd IS NOT NULL) THEN sum(cost_microusd)::bigint END AS cost"
                 "   FROM model_calls WHERE task_id = m.task_id) c ON true"
                 " LEFT JOIN LATERAL ("
@@ -128,7 +146,7 @@ async def list_messages(conversation_id: UUID, user: User, request: Request) -> 
             )
         ).fetchall()
         active = await _active_task(conn, conversation_id)
-    keys = ("id", "role", "text", "complete", "model", "route_reason", "cost_microusd", "sources")
+    keys = ("id", "role", "text", "complete", "model", "route_reason", "cost_microusd", "sources", "memories")
     return {"items": [dict(zip(keys, r, strict=True)) for r in reversed(rows)], "active_task_id": active}
 
 
@@ -169,34 +187,52 @@ async def send_message(
             "UPDATE conversations SET title = coalesce(title, %s) WHERE id = %s",
             (body.text.splitlines()[0][:80], conversation_id),
         )
+        task_input = {
+            "message_id": message_id,
+            "model": body.model,
+            "research": body.research,
+            "request_sha256": digest,
+        }
         try:
-            row = await (
-                await conn.execute(
-                    "INSERT INTO tasks (user_id, conversation_id, correlation_id, idempotency_key, agent, input,"
-                    " budget_microusd, deadline_at)"
-                    " VALUES (%s, %s, %s, %s, 'main', %s, %s, now() + %s::interval) RETURNING id",
-                    (
-                        user["id"],
-                        conversation_id,
-                        correlation_id.get(),
-                        idempotency_key,
-                        Jsonb(
-                            {
-                                "message_id": message_id,
-                                "model": body.model,
-                                "research": body.research,
-                                "request_sha256": digest,
-                            }
-                        ),
-                        TASK_BUDGET,
-                        TIMEOUT,
-                    ),
-                )
-            ).fetchone()
+            task_id = await _new_task(conn, user, conversation_id, "main", task_input, idempotency_key)
         except psycopg.errors.UniqueViolation as e:
             # The same key raced in another conversation.
             raise ApiError(409, "idempotency_mismatch", "This key was used for another message.") from e
-    return _accepted(row[0], message_id)
+    return _accepted(task_id, message_id)
+
+
+async def _new_task(conn, user: dict, conversation_id: UUID, agent: str, task_input: dict, key: str | None) -> UUID:
+    row = await (
+        await conn.execute(
+            "INSERT INTO tasks (user_id, conversation_id, correlation_id, idempotency_key, agent, input,"
+            " budget_microusd, deadline_at)"
+            " VALUES (%s, %s, %s, %s, %s, %s, %s, now() + %s::interval) RETURNING id",
+            (user["id"], conversation_id, correlation_id.get(), key, agent, Jsonb(task_input), TASK_BUDGET, TIMEOUT),
+        )
+    ).fetchone()
+    return row[0]
+
+
+@router.post("/messages/{message_id}/remember", status_code=202)
+async def remember(message_id: int, user: User, request: Request) -> dict:
+    """Draft a note from this answer. It is saved only after the user approves it."""
+    async with request.app.state.pool.connection() as conn:
+        row = await (
+            await conn.execute(
+                "SELECT m.conversation_id, t.input->>'model' FROM messages m"
+                " JOIN conversations c ON c.id = m.conversation_id LEFT JOIN tasks t ON t.id = m.task_id"
+                " WHERE m.id = %s AND c.user_id = %s AND m.role = 'assistant' AND m.complete",
+                (message_id, user["id"]),
+            )
+        ).fetchone()
+        if not row:
+            raise ApiError(404, "not_found", NOT_FOUND)
+        await _own_conversation(conn, row[0], user)
+        if await _active_task(conn, row[0]):
+            raise ApiError(409, "conflict", "Wait for the current answer, or stop it.")
+        # The same model choice as the answer, so a chat with a local model stays local.
+        task_id = await _new_task(conn, user, row[0], "memory", {"message_id": message_id, "model": row[1]}, None)
+    return _accepted(task_id, message_id)
 
 
 def _accepted(task_id: UUID, message_id: int) -> dict:

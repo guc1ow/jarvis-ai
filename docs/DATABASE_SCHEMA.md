@@ -44,47 +44,43 @@ erDiagram
 
 ```
 JARVIS-VAULT/
-├── 00-Core/
-├── 01-Projects/
-├── 02-Knowledge/
-├── 03-Research/
-├── 04-Tasks/
-├── 05-Agents/
-├── 06-Reports/
-├── 07-Decisions/
-└── 08-Logs/
+├── 01-Projects/<project>/   notes from chats in that project
+├── 02-Knowledge/            personal notes
+├── 03-Research/             personal notes that cite web sources
+└── .trash/                  notes deleted in JARVIS
 ```
+
+A folder appears with its first note. The user may move notes anywhere in the vault. More folders come with the features that need them.
 
 Each note written by JARVIS starts with:
 
 ```yaml
 ---
 jarvis_id: 6f1d...
-version: 3
-scope: project
-origin: agent_proposed
-approved_at: 2026-12-21T20:15:00Z
-sources:
-  - title: Example title
-    url: https://example.com/page
-    published: unknown
-    retrieved: 2026-12-21T20:10:00Z
-    verification: unverified
+approved_at: 2026-12-21T20:15:00+00:00
+project: "Example"
+tags: ["example"]
 ---
 ```
 
+Then come the title as a heading, the text, and the cited sources with their dates, marked as unverified. Version, scope and status stay in Postgres only.
+
 **Writing a note**
 
-1. Compare the file's hash with `vault_sha256`. If it changed, stop and show the difference.
-2. Write a temporary file in the same folder, then rename it over the target.
-3. Commit to git with the approval ID in the message.
-4. Update `memory_items`, and write the audit entry.
+1. Check the approved payload against the hash that the user approved.
+2. Look for a file with this `jarvis_id`. If there is one, an earlier try wrote it and only the record is missing.
+3. Create a new file. The call fails if the name is taken, and then the next free name is used. Nothing is ever replaced.
+4. Insert `memory_items`, close the approval and write the audit entry in one transaction.
 
-Files and Postgres cannot share one transaction. If the process dies between steps 2 and 4, a startup check compares the file's hash with the approved payload and finishes the record. A small window remains if the user saves the same file at the moment of the rename; git history and Obsidian's own file recovery are the safety net.
+Files and Postgres cannot share one transaction. If the process dies between steps 3 and 4, the next try finds the file in step 2. If the folder is unavailable, the approval stays `approved` and is tried again.
 
-**When the user edits a note in Obsidian,** Core finds the new hash, saves the old text as a revision and accepts the edit. The user's own edit needs no approval. Editing the `jarvis_id` or approval fields does not grant anything, because Postgres decides.
+The planned git history of the vault was dropped: JARVIS never changes a file, and `memory_revisions` keeps the text before each edit by the user.
 
-**When a new fact disagrees with an old one,** both are kept, a `memory_conflicts` row is created and the user decides. Detection starts simple: same scope, similar title or text, then the cheap model is asked whether the two disagree. It will miss some conflicts.
+**When the user edits a note in Obsidian,** the worker finds the new hash, saves the old text as a revision and accepts the edit. It waits until the file has been quiet for 10 seconds, so a revision is a finished edit and not each keystroke. A renamed or moved file is found by its `jarvis_id`. The user's own edit needs no approval. Editing the `jarvis_id` or approval fields does not grant anything, because Postgres decides. Tags are not read back yet.
+
+**When the file is gone,** the memory gets `missing_since` and is not used until the file returns. It is not deleted, because the folder could just be disconnected.
+
+**When a new fact disagrees with an old one,** both are kept. The approval card lists similar notes and the user decides. Finding contradictions, with a `memory_conflicts` row for each, is planned.
 
 ## MVP migration
 
@@ -364,6 +360,16 @@ Built in slice 1, see [002_chat.sql](../backend/jarvis/database/migrations/002_c
 
 `sources.position`, unique within a task, is the number in a citation: `[1]` is position 1. Deleting a conversation also deletes its sources, unless a memory rests on them.
 
+## Migration 004: memory
+
+| Change | Why |
+|---|---|
+| `memory_items.missing_since` | A note without its file is not used, and not lost |
+| `vault_path` is checked at commit | Two notes can swap names in one sync |
+| `updated_at` follows the text only | Moving a file does not make a note newer |
+
+A deleted memory has the status `rejected` for the few seconds until the worker has moved its file. Then the row is removed.
+
 ## Later migrations
 
 ```sql
@@ -448,6 +454,8 @@ ORDER BY ts_rank(search_tsv, t)
 LIMIT 8;
 ```
 
+Built in slice 3 in a simpler form, in [notes.py](../backend/jarvis/core/memory/notes.py): each word of the last two questions is compared on its own, without common words, so a long question still finds a short note.
+
 This form favours correctness over speed. With tens of thousands of notes, switch to the `<%` operator so the trigram index is used.
 
 PostgreSQL 16 had no Polish text configuration in the test system [T], so the `simple` one is used and trigrams handle word endings.
@@ -470,7 +478,7 @@ PostgreSQL 16 had no Polish text configuration in the test system [T], so the `s
 | Update, delete or truncate of the audit log | Refused |
 | Deleting a memory | Its embeddings are removed too |
 
-These cover the rules in the schema with a handful of rows. They say nothing about speed at scale. Expired leases, the retry path and the vault writer still need their own tests when they are built.
+These cover the rules in the schema with a handful of rows. They say nothing about speed at scale. The queue, the retry path and the vault writer have their own tests in `backend/tests`.
 
 ## Retention
 
@@ -480,6 +488,6 @@ These cover the rules in the schema with a handful of rows. They say nothing abo
 | `text.delta` events | Removed when the task ends |
 | `model_calls` | 12 months, then daily totals |
 | Audit log | 24 months. Removal is a separate admin job. |
-| Rejected proposals | 30 days |
+| Rejected and expired proposals | Until the chat is deleted. Removal after 30 days is planned. |
 | Memory with `expires_at` | Hidden from search when due, then the user is asked |
 | Raw audio | Not stored |

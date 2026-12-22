@@ -75,3 +75,16 @@ def client(app_dsn, app_password, user_id, monkeypatch, tmp_path):
 
     with TestClient(create_app(), base_url=ORIGIN, headers={"origin": ORIGIN}) as c:
         yield c
+
+
+@pytest.fixture
+def api(client):
+    client.headers["x-csrf-token"] = client.post(
+        "/api/v1/session", json={"login": "owner", "password": PASSWORD}
+    ).json()["csrf_token"]
+    return client
+
+
+@pytest.fixture
+def conversation(api):
+    return api.post("/api/v1/conversations").json()["id"]

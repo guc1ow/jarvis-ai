@@ -15,9 +15,22 @@ touch "$JARVIS_SECRETS"/{anthropic,openai,perplexity}_api_key
 # Readable for the container user. The folder itself is closed to other users.
 chmod 644 "$JARVIS_SECRETS"/*
 
+# The Obsidian vault. JARVIS_VAULT chooses the folder, and the choice is remembered.
+env_file="$ROOT/infrastructure/.env"
+if [ -n "${JARVIS_VAULT:-}" ] || ! grep -qs '^JARVIS_VAULT=' "$env_file"; then
+  JARVIS_VAULT="${JARVIS_VAULT:-$HOME/JARVIS-VAULT}"
+  mkdir -p "$JARVIS_VAULT"
+  JARVIS_VAULT="$(cd "$JARVIS_VAULT" && pwd)"
+  export JARVIS_VAULT
+  case "$JARVIS_VAULT" in *\'*) echo "The vault path cannot contain an apostrophe." >&2; exit 1 ;; esac
+  # A test project brings its own vault every time.
+  [ -n "${JARVIS_PROJECT:-}" ] || printf "JARVIS_VAULT='%s'\nJARVIS_UID=%s\n" "$JARVIS_VAULT" "$JARVIS_UID" >"$env_file"
+fi
+
 dc build
 dc up -d --wait api web
 # A new container, so it reads the current keys.
 dc up -d --wait --no-deps --force-recreate worker
 if [ -t 0 ]; then dc run --rm --no-deps api python -m jarvis.create_owner; fi
+echo "Notes go to: ${JARVIS_VAULT:-$(sed -n "s/^JARVIS_VAULT='\(.*\)'$/\1/p" "$env_file")}"
 echo "JARVIS is ready: ${JARVIS_ORIGIN:-http://localhost:${JARVIS_PORT:-3000}}"
