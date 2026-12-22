@@ -330,8 +330,21 @@ select {
   min-width: 0;
 }
 
-.composer div > button {
+.composer .muted:empty {
+  display: none;
+}
+
+.mic {
   margin-left: auto;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.mic[data-state="recording"] {
+  color: #1c0404;
+  background: var(--bad);
+  border-color: var(--bad);
 }
 
 .check {

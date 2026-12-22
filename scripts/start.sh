@@ -28,10 +28,12 @@ if [ -n "${JARVIS_VAULT:-}" ] || ! grep -qs '^JARVIS_VAULT=' "$env_file"; then
   [ -n "${JARVIS_PROJECT:-}" ] || printf "JARVIS_VAULT='%s'\nJARVIS_UID=%s\n" "$JARVIS_VAULT" "$JARVIS_UID" >"$env_file"
 fi
 
-dc build
+dc build api web
 dc up -d --wait api web
 # A new container, so it reads the current keys.
 dc up -d --wait --no-deps --force-recreate worker
+# The first time this downloads a speech model of 490 MB. JARVIS works without it, only not by voice.
+{ dc build speech && dc up -d --wait speech; } || echo "Voice is off: the speech container did not start. See the message above." >&2
 if [ -t 0 ]; then dc run --rm --no-deps api python -m jarvis.create_owner; fi
 echo "Notes go to: ${JARVIS_VAULT:-$(sed -n "s/^JARVIS_VAULT='\(.*\)'$/\1/p" "$env_file")}"
 echo "JARVIS is ready: ${JARVIS_ORIGIN:-http://localhost:${JARVIS_PORT:-3000}}"

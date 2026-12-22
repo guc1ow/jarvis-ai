@@ -24,6 +24,18 @@ sequenceDiagram
   U->>W: press again, playback and task stop
 ```
 
+## What slice 4 built
+
+| Part | Choice | Why |
+|---|---|---|
+| Speech to text | Parakeet TDT 0.6B v3 (int8) with sherpa-onnx, in a container without internet access | No key, no cost, no audio leaves the Mac. 2.6 to 5.7 s of speech took 0.2 to 0.4 s on 4 CPU cores in a Linux sandbox [T]. |
+| Text to speech | The browser's `speechSynthesis` with a voice of the system | No server and no cost, starts at once, stops at once. Voices that use the internet are skipped. |
+| Sound format | The browser converts to 16 kHz WAV | No ffmpeg on the server, and the format is trivial to check |
+
+So the diagram above differs in one point: the server sends no audio, the browser speaks the finished sentences itself.
+
+**Not decided by the planned test yet.** The model was tried on four Polish sentences from a synthetic voice, not on the user's recordings. Two were right. In the others "Solany" became "sołany", "Nasdaqu" became "Nazdaku", "Docker" became "doc" and "najtańsze" lost a letter. The user's own clips decide if it stays. A vendor would replace one container.
+
 ## Requirements by stage
 
 | Requirement | MVP | Phase 6 | Later |

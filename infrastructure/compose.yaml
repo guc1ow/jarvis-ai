@@ -46,9 +46,12 @@ services:
 
   api:
     <<: *app
-    build: { context: .., dockerfile: backend/Dockerfile }
+    build: { context: .., dockerfile: backend/Dockerfile, target: app }
     restart: unless-stopped
-    networks: [data, front]
+    environment:
+      <<: *app-env
+      SPEECH_URL: http://speech:8000
+    networks: [data, front, speech]
     depends_on:
       migrate: { condition: service_completed_successfully }
     healthcheck:
@@ -84,6 +87,23 @@ services:
     depends_on:
       migrate: { condition: service_completed_successfully }
 
+  # Speech to text. It hears the microphone clips, so it gets no internet, no database and no secrets.
+  # Nothing depends on it: without it only the microphone button stops working.
+  speech:
+    <<: *app
+    image: ${JARVIS_PROJECT:-jarvis}-speech
+    build: { context: .., dockerfile: backend/Dockerfile, target: speech }
+    restart: unless-stopped
+    environment: {}
+    secrets: []
+    networks: [speech]
+    mem_limit: 2g
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
+      interval: 5s
+      timeout: 5s
+      retries: 24
+
   web:
     build: { context: .., dockerfile: apps/web/Dockerfile }
     restart: unless-stopped
@@ -112,6 +132,7 @@ services:
 networks:
   data: { internal: true }
   front: {}
+  speech: { internal: true }
   egress: {}
 
 volumes:

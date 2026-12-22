@@ -62,6 +62,18 @@ file="$JARVIS_VAULT/03-Research/Testowa notatka.md"
 for _ in $(seq 10); do [ -s "$file" ] && break; sleep 1; done
 expect "the approved note is in the vault" "$(grep -c 'https://a.example/1' "$file")" 1
 expect "and belongs to this user" "$([ -O "$file" ] && echo yes)" yes
+# The clip that comes with the speech model, as the web app would send it: 16 kHz.
+dc exec -T speech python -c 'import sys, wave, array
+r = wave.open("/model/test_wavs/en.wav"); s = array.array("h", r.readframes(r.getnframes())); step = r.getframerate() / 16000
+w = wave.open("/tmp/clip.wav", "wb"); w.setparams((1, 2, 16000, 0, "NONE", ""))
+w.writeframes(array.array("h", (s[int(i * step)] for i in range(int(len(s) / step)))).tobytes()); w.close()
+sys.stdout.buffer.write(open("/tmp/clip.wav", "rb").read())' >"$TMP/clip.wav"
+expect "speech becomes text" \
+  "$(api -X POST "$URL/api/v1/voice/transcriptions" --data-binary "@$TMP/clip.wav" | grep -c 'what you can do for your country')" 1
+expect "the speech container has no internet access" "$(dc exec -T speech python -c '
+import socket
+try: socket.create_connection(("1.1.1.1", 80), 3); print("open")
+except OSError: print("closed")')" closed
 expect "the API cannot see the vault" "$(dc exec -T api sh -c 'ls /vault 2>/dev/null | wc -l' | tr -d ' ')" 0
 expect "the API cannot see the model keys" "$(dc exec -T api ls /run/secrets | tr '\n' ' ')" "db_app_password "
 

@@ -3,11 +3,12 @@
 A personal AI assistant with one task ledger, one approval policy, memory with sources, and a hard spending limit.
 Design documents are in [docs/](docs/), starting with the [roadmap](docs/IMPLEMENTATION_ROADMAP.md).
 
-**Status: slice 3.** You can chat with Anthropic, OpenAI and local models. JARVIS picks a cheap or a strong model, or you choose one.
+**Status: slice 4.** You can chat with Anthropic, OpenAI and local models. JARVIS picks a cheap or a strong model, or you choose one.
 Each answer shows the model, the reason and the cost, and a daily limit stops paid calls.
 Turn on "Szukaj w sieci" and the answer rests on web sources that you can open next to it.
 Press "Zapamiętaj" under an answer, or start a message with "Zapamiętaj", and JARVIS proposes a note. Once you approve it, it lands in Obsidian and JARVIS uses it in later chats.
-Voice and agents are not built yet.
+Hold "Mów" and speak instead of typing. JARVIS reads the answer aloud, and holding the button again interrupts it.
+Agents are not built yet.
 
 Chat and notes were tried for real with Qwen3.5 9B in LM Studio on a Mac. Anthropic, OpenAI and Perplexity were tested with fakes only.
 
@@ -56,6 +57,17 @@ JARVIS_VAULT="$HOME/Documents/MyVault" scripts/start.sh   # remembered in infras
 
 Limits: notes are found by words and their endings, not by meaning. JARVIS shows similar notes next to a new one, but does not detect contradictions.
 
+## Voice
+
+- Hold "Mów", or Space when it has the focus, speak for up to 60 seconds, and let go. The microphone is open only while you hold it.
+- **Speech becomes text on your computer.** The speech container has no internet access, and the recording is not stored. The text is then a normal message, so it goes to the model you use.
+- The answer is read by a Polish voice of your system. Voices that work over the internet are not used. On a Mac, add better ones in System Settings under Accessibility, in the spoken content settings.
+- Voice cannot approve a note. That takes a click.
+- The first start downloads a speech model of 490 MB. The container needs about 0.9 GB of memory; `docker compose -f infrastructure/compose.yaml stop speech` frees it, and typing still works.
+- Browsers allow the microphone only on `localhost` or HTTPS, so voice does not work from a phone yet.
+
+Names and tickers are often misheard ("Solana", "Nasdaq", "Docker" in our test with a synthetic voice). Check them before you rely on the answer.
+
 ## Everyday commands
 
 | Task | Command |
@@ -89,10 +101,11 @@ npm run build
 | `backend/jarvis/core` | Task queue, chat, model choice, memory, budget, passwords, audit |
 | `backend/jarvis/providers` | Anthropic, OpenAI, LM Studio and Perplexity |
 | `backend/jarvis/database` | Migrations. Never edit one that was applied; add a new file. |
+| `backend/jarvis/speech.py` | Speech to text, a container of its own |
 | `backend/jarvis/worker.py` | Runs queued tasks and keeps the vault in step |
 | `apps/web` | Next.js app |
 | `infrastructure` | Docker Compose |
 
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE). The speech model is [Parakeet TDT 0.6B v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) by NVIDIA, CC-BY-4.0, in the [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) version. It is downloaded, not part of this repository.

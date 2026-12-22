@@ -13,6 +13,7 @@ dependencies = [
 ]
 
 [dependency-groups]
+speech = ["sherpa-onnx==2.0.4"] # only in the speech container
 dev = ["httpx==0.29.0", "pytest==9.2.0", "ruff==0.17.8"]
 
 [tool.ruff]

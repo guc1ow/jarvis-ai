@@ -90,7 +90,7 @@ The audit trigger stops the application, not a database administrator. Core conn
 |---|---|
 | Chat text and the matching memories | Yes, to the chosen model provider |
 | Search queries | Yes, to Perplexity |
-| Recorded speech | Yes, unless local STT is chosen. Core does not keep the audio. |
+| Recorded speech | No. A container without internet access turns it into text, and nobody keeps the audio. |
 | The whole vault | Never |
 | A project marked `local_only` | Only to a local model. With no local model running, the request fails and does not fall back. |
 
