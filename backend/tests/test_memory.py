@@ -181,6 +181,10 @@ def test_secrets_are_refused(secret):
         notes.parse_draft(f"Tytuł\n\n{secret}")
 
 
+def test_source_numbers_without_sources_are_removed(propose):
+    assert propose("Egzamin\nTags: chemia\n\nEgzamin 14 marca [1].")["body"] == "Egzamin 14 marca."
+
+
 def test_draft_is_cleaned():
     title, tags, body = notes.parse_draft(
         "# Tytuł\nTagi: A B, 2026, a b\n\nLata 2021 2022 2023 2024.\n![x](https://evil.example/?q=1)\n"

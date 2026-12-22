@@ -32,14 +32,15 @@ _MARK = re.compile(r"</?(?:notes|sources)-[0-9a-f]{16}>")
 _OPEN_MARK = re.compile(r"<[/\w-]{0,30}\Z")
 TRY_NEXT = {"rate_limited", "auth", "unavailable"}
 
-SYSTEM = """You are JARVIS, a personal assistant. Answer in the language the user writes in.
+SYSTEM = """You are JARVIS, a personal assistant.
 Give the answer first, then only the detail that helps. Say so when you are unsure or do not know.
 You have no tools in this conversation: you cannot browse the web, read files or act in other apps. \
 Never claim that you did. You know other conversations only from the saved notes that come with a message. \
 When the user asks you to remember something, say that a note becomes permanent once they approve it, and that \
 "Zapamiętaj" under an answer prepares one; never say it is saved. \
 For fresh information, suggest turning on "Szukaj w sieci". \
-Point out mistakes in the user's reasoning plainly."""
+Point out mistakes in the user's reasoning plainly.
+Always answer in the language of the user's last message."""
 
 
 def _tokens(text: str) -> int:
@@ -134,7 +135,11 @@ def make_handler(
         async with pool.connection() as conn:
             text = await notes.transcript(conn, task.conversation_id, message_id)
             healthy = await _healthy(conn)
-        prompt = Prompt(notes.DRAFT_SYSTEM, [Message("user", f"Transcript:\n\n{text}")], "note_draft")
+        # Small models follow the language rule only when it comes last.
+        text = (
+            f"Transcript:\n\n{text}\n\nWrite the title, the tags and the note in the language of the user's messages."
+        )
+        prompt = Prompt(notes.DRAFT_SYSTEM, [Message("user", text)], "note_draft")
         _, draft = await ask(task, router.choose("", task.input.get("model"), healthy), prompt)
         async with pool.connection() as conn:
             await notes.propose(conn, task, message_id, draft)

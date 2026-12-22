@@ -33,7 +33,8 @@ REMEMBER = re.compile(r"^\W*(?:proszę\s+|please\s+)?(?:zapamiętaj|zapamietaj|z
 
 DRAFT_SYSTEM = """Write one note for the user's private knowledge base from the transcript in the message.
 Keep what will be useful later: facts about the user, decisions, findings and their reasons. Add nothing that is not \
-in the transcript, and do not turn guesses into facts. Use the language of the conversation.
+in the transcript, and do not turn guesses into facts. Keep a date as the user wrote it: never add a year they did \
+not give.
 Write down the content itself. Leave out the request to remember it, the approval, and anything about JARVIS or what \
 it can do. A single fact needs a single sentence.
 The first line is a title of two to five words that names the topic, such as "Termin egzaminu", without any mark. The \
@@ -165,6 +166,9 @@ async def propose(conn: AsyncConnection, task: Task, message_id: int, draft: str
             (message_id,),
         )
     ).fetchall()
+    if not rows:
+        # The model made the numbers up.
+        body = re.sub(r" +(?=[.,;](?:\s|\Z))", "", without_citations(body))
     used = cited(body)
     sources = [r for r in rows if r[0] in used]
     if sources:
