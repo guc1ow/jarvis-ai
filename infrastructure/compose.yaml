@@ -46,9 +46,12 @@ services:
 
   api:
     <<: *app
-    build: { context: .., dockerfile: backend/Dockerfile }
+    build: { context: .., dockerfile: backend/Dockerfile, target: app }
     restart: unless-stopped
-    networks: [data, front]
+    environment:
+      <<: *app-env
+      SPEECH_URL: http://speech:8000
+    networks: [data, front, speech]
     depends_on:
       migrate: { condition: service_completed_successfully }
     healthcheck:
@@ -72,17 +75,79 @@ services:
       PERPLEXITY_URL: ${PERPLEXITY_URL-} # only the smoke test sets it
       LOCAL_MODEL_URL: ${LOCAL_MODEL_URL-http://host.docker.internal:1234/v1}
       VAULT_PATH: /vault
+      HERMES_URL: ${JARVIS_HERMES:+http://hermes:8642}
+      HERMES_SERVER_KEY_FILE: /run/secrets/hermes_server_key
     # Only the worker can touch the vault. scripts/start.sh saves the path in infrastructure/.env.
     volumes:
       - type: bind
         source: ${JARVIS_VAULT:?run scripts/start.sh first}
         target: /vault
         bind: { create_host_path: false }
-    secrets: [db_app_password, anthropic_api_key, openai_api_key, perplexity_api_key]
+    secrets: [db_app_password, anthropic_api_key, openai_api_key, perplexity_api_key, hermes_server_key]
     extra_hosts: ["host.docker.internal:host-gateway"]
-    networks: [data, egress]
+    networks: [data, egress, hermes]
     depends_on:
       migrate: { condition: service_completed_successfully }
+
+  # Speech to text. It hears the microphone clips, so it gets no internet, no database and no secrets.
+  # Nothing depends on it: without it only the microphone button stops working.
+  speech:
+    <<: *app
+    image: ${JARVIS_PROJECT:-jarvis}-speech
+    build: { context: .., dockerfile: backend/Dockerfile, target: speech }
+    restart: unless-stopped
+    environment: {}
+    secrets: []
+    networks: [speech]
+    mem_limit: 2g
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
+      interval: 5s
+      timeout: 5s
+      retries: 24
+
+  # Hermes Agent, for longer web research. Off unless JARVIS_HERMES=1, see scripts/start.sh.
+  # It reads untrusted pages, so it gets no host folder, no JARVIS secret and no way to the database.
+  # Everything it writes stays in memory and is gone after a restart.
+  hermes:
+    image: nousresearch/hermes-agent:v1.0.8@sha256:9e2becbb852d515be0261ae813bffbfc5bd0389446e90e7518f93b4d58be90a0
+    profiles: [hermes]
+    restart: unless-stopped
+    # Its start script must be root to prepare the folders. The agent itself then runs as the user "hermes".
+    read_only: true
+    tmpfs: ["/run:exec,mode=755", /tmp, "/opt/data:size=512m"]
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, KILL, SETGID, SETUID]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 2g
+    pids_limit: 256
+    # Hermes reads keys from the environment only.
+    entrypoint:
+      - sh
+      - -c
+      - |
+        for pair in API_SERVER_KEY:hermes_server_key ANTHROPIC_API_KEY:hermes_anthropic_api_key OPENAI_API_KEY:hermes_openai_api_key; do
+          value="$$(cat "/run/secrets/$${pair#*:}")"
+          [ -z "$$value" ] || export "$${pair%%:*}=$$value"
+        done
+        exec /opt/hermes/docker/entrypoint-dispatch.sh gateway run
+    environment:
+      S6_READ_ONLY_ROOT: "1"
+      HERMES_SKIP_CONFIG_MIGRATION: "1"
+      API_SERVER_ENABLED: "true"
+      API_SERVER_HOST: 0.0.0.0
+      WEB_BACKEND: ${HERMES_WEB_BACKEND:-exa}
+      SEARXNG_URL: ${HERMES_SEARXNG_URL:-}
+      LM_BASE_URL: ${HERMES_MODEL_URL-http://host.docker.internal:1234/v1}
+    volumes: ["./hermes.yaml:/etc/hermes/config.yaml:ro"]
+    secrets: [hermes_server_key, hermes_anthropic_api_key, hermes_openai_api_key]
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    networks: [hermes, hermes_out]
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8642/health', timeout=3)"]
+      interval: 5s
+      timeout: 5s
+      retries: 24
 
   web:
     build: { context: .., dockerfile: apps/web/Dockerfile }
@@ -112,7 +177,10 @@ services:
 networks:
   data: { internal: true }
   front: {}
+  speech: { internal: true }
   egress: {}
+  hermes: { internal: true }
+  hermes_out: {}
 
 volumes:
   postgres: {}
@@ -123,4 +191,7 @@ secrets:
   anthropic_api_key: { file: "${JARVIS_SECRETS:-../secrets}/anthropic_api_key" }
   openai_api_key: { file: "${JARVIS_SECRETS:-../secrets}/openai_api_key" }
   perplexity_api_key: { file: "${JARVIS_SECRETS:-../secrets}/perplexity_api_key" }
+  hermes_server_key: { file: "${JARVIS_SECRETS:-../secrets}/hermes_server_key" }
+  hermes_anthropic_api_key: { file: "${JARVIS_SECRETS:-../secrets}/hermes_anthropic_api_key" }
+  hermes_openai_api_key: { file: "${JARVIS_SECRETS:-../secrets}/hermes_openai_api_key" }
   backup_key: { file: "${JARVIS_SECRETS:-../secrets}/backup_key" }

@@ -48,7 +48,7 @@ Four containers on the user's Mac, started with Docker Compose:
 | `worker` | Same image as `api`. Runs tasks and executes approved actions. | Internet, database, Hermes | The vault folder, and nothing else |
 | `postgres` | Data and queue | Internal only | Its own volume |
 
-Slice 5 adds `hermes`: no host mounts, no JARVIS secrets, its own model key with a spending limit, and only the `worker` can reach its port.
+Slice 5 adds `hermes`, off by default: no host folder, no JARVIS secrets, its own model key with a spending limit, and only the `worker` can reach its port.
 
 **Laptop limit:** when the Mac sleeps, JARVIS is off. Phone access and scheduled jobs then need an always-on machine. This is an open question, not an MVP problem.
 

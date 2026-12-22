@@ -318,6 +318,12 @@ article {
   gap: 0.6rem;
 }
 
+/* Lets the select shrink, so that all the controls fit in one row. */
+.composer select {
+  flex: 0 1 11rem;
+  min-width: 0;
+}
+
 textarea {
   width: 100%;
   max-height: 40dvh;
@@ -330,8 +336,21 @@ select {
   min-width: 0;
 }
 
-.composer div > button {
+.composer .muted:empty {
+  display: none;
+}
+
+.mic {
   margin-left: auto;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.mic[data-state="recording"] {
+  color: #1c0404;
+  background: var(--bad);
+  border-color: var(--bad);
 }
 
 .check {

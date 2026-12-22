@@ -50,11 +50,11 @@ The database half of rules 1 and 3 was tested: a changed payload did not run, an
 
 | Control | Hermes in the MVP |
 |---|---|
-| Process | Its own container, non-root, resource limits |
-| Files | No host mounts, no vault, no Docker socket |
-| Secrets | One model key made only for Hermes, with a low spending limit at the vendor |
+| Process | Its own container, read-only, 2 GB of memory, 256 processes. Its start script is root with six capabilities; the agent is not [T]. |
+| Files | No host folder, no vault, no Docker socket. Only its settings file is mounted, read-only. Its own data is in memory and gone after a restart. |
+| Secrets | Model keys made only for Hermes, with a low spending limit at the vendor, and the key of its own API |
 | Tools | `web` toolset only. A forced terminal call was refused in this mode [T]. |
-| Network | Reachable only from `worker`. Outbound through an allowlist proxy where practical. |
+| Network | Only `worker` shares a network with its port. It cannot find Postgres or the API [T]. **Outbound is open**, services of the computer through `host.docker.internal` included; its web tools refuse private addresses [D]. An allowlist proxy is not built. |
 | Output | Untrusted text, shown with its origin |
 
 Hermes approvals are not used as a control. With default tools it ran a shell command on the host with no prompt [T], and its own policy names the operating system as the only real boundary [D].
@@ -90,7 +90,7 @@ The audit trigger stops the application, not a database administrator. Core conn
 |---|---|
 | Chat text and the matching memories | Yes, to the chosen model provider |
 | Search queries | Yes, to Perplexity |
-| Recorded speech | Yes, unless local STT is chosen. Core does not keep the audio. |
+| Recorded speech | No. A container without internet access turns it into text, and nobody keeps the audio. |
 | The whole vault | Never |
 | A project marked `local_only` | Only to a local model. With no local model running, the request fails and does not fall back. |
 
@@ -123,6 +123,6 @@ The text of a note can come from a web page through a model. So the card shows i
 2. An agent asks for a tool outside its profile. It is denied and logged.
 3. A payload is changed after approval. Execution is refused.
 4. A path such as `../../.ssh/config`, or a link out of the vault, is refused.
-5. The Hermes container cannot reach the vault, Postgres, or any host folder.
+5. The Hermes container cannot reach the vault, Postgres, or any host folder. In `scripts/smoke.sh`.
 6. Known fake secrets never show up in logs, prompts or events.
 7. A loop that always asks for one more tool call stops at its limit.

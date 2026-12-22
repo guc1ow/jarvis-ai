@@ -2,7 +2,7 @@
 
 Design, version 1. FastAPI generates the OpenAPI file from code; this page is the contract.
 
-**Built so far (slices 0 to 3):** session, `/health/live`, `/health/ready`, conversations and their messages, `GET /tasks/{id}`, its events and cancel, `GET /sources/{id}`, `/models`, `/usage` for today, `PUT /settings` with the daily limit, projects, approvals and memories as marked below. Everything else is planned.
+**Built so far (slices 0 to 5):** session, `/health/live`, `/health/ready`, conversations and their messages, `GET /tasks/{id}`, its events and cancel, `GET /sources/{id}`, `/models`, `/usage` for today, `PUT /settings` with the daily limit, projects, approvals and memories as marked below. Everything else is planned.
 
 ## Conventions
 
@@ -64,10 +64,11 @@ Idempotency-Key: 5f0c...
 { "text": "Compare the three cheapest Polish STT options",
   "model": null,
   "input_mode": "text",
-  "research": true }
+  "research": true,
+  "agent": "main" }
 ```
 
-`model: null` lets the router choose. A model name is an override. `research: true` searches the web first and answers from the sources.
+`model: null` lets the router choose. A model name is an override. `research: true` searches the web first and answers from the sources. `agent: "hermes"` hands the message to Hermes instead; `research` is then ignored. `GET /models` says in `hermes` whether that works: `ok`, `off`, `not_configured` or `unavailable`.
 
 ```json
 HTTP 202
@@ -136,8 +137,7 @@ Agents have no endpoint for writing memory. Their proposals become approvals. Th
 
 | Method | Path | Purpose |
 |---|---|---|
-| POST | `/voice/transcriptions` | Audio up to 60 s and 10 MB. Returns text; the client then sends a normal message with `input_mode: "voice"`. |
-| GET | `/tasks/{id}/speech/{sequence}` | One audio segment |
+| POST | `/voice/transcriptions` | WAV, mono, 16 kHz, up to 60 s. Returns text; the client then sends a normal message with `input_mode: "voice"`. |
 | GET | `/models` | Models, tiers, capabilities, prices, health |
 | GET | `/usage?from=&to=` | Cost by day, provider and purpose |
 | GET, PUT | `/settings` | Voice, daily limit, default tier. Changes are audited. |

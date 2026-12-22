@@ -131,7 +131,9 @@ API server endpoints that matter to JARVIS: `POST /v1/runs`, `/events` (SSE), `/
 | Restricted to the `web` toolset | 2 tools sent, about 1,800 tokens (estimate). A forced `terminal` call was refused. |
 | `/v1/capabilities` | `realtime_voice: false`, `audio_api: false` |
 
-**Not tested:** Docker isolation, `/stop`, real models.
+Slice 5 tested the Docker image of v1.0.8 as well: isolation, `/stop`, restarts, and a read-only root with its data in memory.
+
+**Not tested:** paid models, and web search (the sandbox blocks it).
 
 **Limitations**
 
@@ -143,7 +145,7 @@ API server endpoints that matter to JARVIS: `POST /v1/runs`, `/events` (SSE), `/
 
 - Its own policy says: "The only security boundary against an adversarial LLM is the operating system" [D]. Its approval prompts are a convenience, not a control. The sandbox result above confirms it.
 - Every caller with the API key is trusted equally [D].
-- Four advisories between 19 November and 16 December 2026, three of them high ([list](https://github.com/NousResearch/hermes-agent/security/advisories)) [D].
+- Four advisories between 19 November and 16 December 2026, three of them high ([list](https://github.com/NousResearch/hermes-agent/security/advisories)) [D]. They concern plugins, the dashboard, Bot Desktop and messaging, which JARVIS does not turn on. CVE-2026-7112 is about the API key check of version 0.8.0; in v1.0.8 a request without the key got 401 [T].
 
 **Integration effort:** M.
 
@@ -236,7 +238,9 @@ Prices are US dollars per 1M tokens, input / output.
 | Procrastinate | 3.12.0 | MIT | Fallback if the built-in queue is not enough |
 | Celery | 5.7.0 | BSD-3 | Not for MVP |
 | LiteLLM | 1.114.2 | MIT | **Avoid.** Versions 1.82.7 and 1.82.8 shipped a credential stealer in March 2026 ([Snyk](https://snyk.io/articles/poisoned-security-scanner-backdooring-litellm/)). |
-| faster-whisper | 1.2.1 | MIT | Local STT candidate |
+| faster-whisper | 1.2.1 | MIT | Local STT candidate, not used |
+| sherpa-onnx | 2.0.4 | Apache-2.0 | Runs the speech model |
+| Parakeet TDT 0.6B v3 | int8 | CC-BY-4.0 | Local STT, 25 European languages |
 | Pipecat | 1.19.0 | BSD-2 | Streaming voice candidate |
 | LiveKit Agents | 1.9.6 | Apache-2.0 | Only if WebRTC rooms are needed |
 | Piper | 1.9.2 | **GPL-3.0-or-later** | Do not bundle |

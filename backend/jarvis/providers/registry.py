@@ -1,6 +1,7 @@
 import os
 from pathlib import Path
 
+from jarvis.bridges.hermes import Hermes
 from jarvis.providers.anthropic import AnthropicProvider
 from jarvis.providers.base import ModelProvider
 from jarvis.providers.openai_compatible import OpenAICompatibleProvider
@@ -28,3 +29,8 @@ def build() -> dict[str, ModelProvider]:
 def build_search() -> PerplexitySearch | None:
     key = _secret("PERPLEXITY_API_KEY_FILE")
     return PerplexitySearch(key, os.environ.get("PERPLEXITY_URL") or PERPLEXITY_URL) if key else None
+
+
+def build_hermes() -> Hermes | None:
+    url = os.environ.get("HERMES_URL")
+    return Hermes(url, _secret("HERMES_SERVER_KEY_FILE")) if url else None

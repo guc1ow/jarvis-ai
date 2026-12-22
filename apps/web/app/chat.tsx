@@ -5,6 +5,7 @@ import Markdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { ApiError, call, loggedOut, message, type User } from "./api";
 import { Memory, type Proposal, ProposalCard } from "./memory";
+import { Mic, Speaker, VoiceChoice, voices } from "./voice";
 
 type Conversation = { id: string; title: string | null; project_id: string | null };
 type Project = { id: string; name: string };
@@ -47,6 +48,20 @@ const FAILED: Record<string, string> = {
   nothing_to_remember: "Model nie znalazł tu niczego do zapamiętania.",
   secret_in_note:
     "Notatka wyglądała na hasło, klucz albo numer karty, więc nie powstała. Trzymaj takie rzeczy w menedżerze haseł.",
+  hermes_off: "Hermes jest wyłączony. Włączysz go poleceniem JARVIS_HERMES=1 scripts/start.sh.",
+  hermes_unavailable: "Hermes nie odpowiada. Spróbuj za chwilę albo uruchom scripts/start.sh.",
+  hermes_busy: "Hermes ma teraz za dużo zadań. Spróbuj za chwilę.",
+  hermes_lost: "Hermes zrestartował się w trakcie i zgubił to zadanie. Wyślij je jeszcze raz.",
+  hermes_no_model:
+    "Hermes nie ma klucza do tego modelu. Wklej go do pliku secrets/hermes_anthropic_api_key albo " +
+    "secrets/hermes_openai_api_key i uruchom scripts/start.sh, albo wybierz model lokalny.",
+  hermes_failed: "Hermes nie dokończył zadania. Sprawdź jego klucz i środki na koncie dostawcy.",
+  hermes_local_failed:
+    "Model lokalny nie poradził sobie z zadaniem Hermesa. W LM Studio ustaw mu kontekst co najmniej 64 000 tokenów.",
+  hermes_no_search:
+    "Hermes niczego nie znalazł w sieci, więc odrzuciłem jego odpowiedź: byłaby z głowy modelu. Spróbuj jeszcze raz.",
+  hermes_asked: "Hermes chciał zgody albo dodatkowej odpowiedzi, więc został zatrzymany. Napisz zadanie dokładniej.",
+  hermes_tool: "Hermes sięgnął po niedozwolone narzędzie, więc został zatrzymany.",
   refused: "Model odmówił odpowiedzi.",
   empty_answer: "Model zwrócił pustą odpowiedź.",
   timeout: "Odpowiedź trwała za długo i została przerwana.",
@@ -199,6 +214,8 @@ export function Chat({ user, onLogout }: { user: User; onLogout: () => void }) {
   const [model, setModel] = useState("");
   const [search, setSearch] = useState("unknown");
   const [research, setResearch] = useState(false);
+  const [hermes, setHermes] = useState("off");
+  const [delegate, setDelegate] = useState(false); // hand the message to Hermes
   const [usage, setUsage] = useState<Usage>();
   const [system, setSystem] = useState<string>();
   const [text, setText] = useState("");
@@ -209,6 +226,10 @@ export function Chat({ user, onLogout }: { user: User; onLogout: () => void }) {
   const [project, setProject] = useState(""); // of the next new conversation
   const [proposals, setProposals] = useState<Proposal[]>([]);
   const [showMemory, setShowMemory] = useState(false);
+  const [heard, setHeard] = useState(""); // a spoken message that waits until the interrupted answer has stopped
+  const [hint, setHint] = useState("");
+  const [speaking, setSpeaking] = useState(false);
+  const [speaker] = useState(() => new Speaker(setSpeaking));
   const unsent = useRef({ body: "", key: "" });
   const list = useRef<HTMLDivElement>(null);
   const atBottom = useRef(true);
@@ -249,10 +270,11 @@ export function Chat({ user, onLogout }: { user: User; onLogout: () => void }) {
   useEffect(() => {
     const check = async () => {
       void loadUsage();
-      call<{ items: Model[]; search: string }>("/models").then(
+      call<{ items: Model[]; search: string; hermes: string }>("/models").then(
         (r) => {
           setModels(r.items);
           setSearch(r.search);
+          setHermes(r.hermes);
         },
         () => {},
       );
@@ -276,6 +298,7 @@ export function Chat({ user, onLogout }: { user: User; onLogout: () => void }) {
     let closed = false;
     let source: EventSource | undefined;
     let timer: ReturnType<typeof setTimeout>;
+    let finished = "";
 
     async function load() {
       try {
@@ -283,6 +306,8 @@ export function Chat({ user, onLogout }: { user: User; onLogout: () => void }) {
         if (closed) return;
         setError("");
         setItems(r.items);
+        const answer = r.items.at(-1);
+        if (finished && answer?.role === "assistant") speaker.say(finished, answer.text, true);
         setLive(r.active_task_id ? { taskId: r.active_task_id, text: "" } : null);
         if (r.active_task_id) follow(r.active_task_id);
       } catch (e) {
@@ -297,7 +322,11 @@ export function Chat({ user, onLogout }: { user: User; onLogout: () => void }) {
       const change = (f: (l: Live) => Live) => setLive((l) => (l?.taskId === taskId ? f(l) : l));
       // The browser reconnects by itself and sends the last event id.
       source = new EventSource(`/api/v1/tasks/${taskId}/events`);
-      source.addEventListener("text.reset", () => change((l) => ({ ...l, text: "" })));
+      let written = "";
+      source.addEventListener("text.reset", () => {
+        written = "";
+        change((l) => ({ ...l, text: "" }));
+      });
       source.addEventListener("search.started", (e) => {
         const { queries } = JSON.parse(e.data);
         change((l) => ({ ...l, queries }));
@@ -309,13 +338,15 @@ export function Chat({ user, onLogout }: { user: User; onLogout: () => void }) {
       });
       source.addEventListener("memory.drafting", () => change((l) => ({ ...l, drafting: true })));
       source.addEventListener("text.delta", (e) => {
-        const more = JSON.parse(e.data).text;
-        change((l) => ({ ...l, text: l.text + more }));
+        written += JSON.parse(e.data).text;
+        change((l) => ({ ...l, text: written }));
+        speaker.say(taskId, written, false);
       });
       source.addEventListener("task.status", (e) => {
         const { status, error } = JSON.parse(e.data);
         if (status === "running" || status === "queued") return;
         source?.close();
+        finished = taskId;
         if (error) setFailed(FAILED[error] ?? "Coś poszło nie tak po stronie serwera. Szczegóły są w logach.");
         void load();
         void loadUsage();
@@ -333,7 +364,9 @@ export function Chat({ user, onLogout }: { user: User; onLogout: () => void }) {
       source?.close();
       clearTimeout(timer);
     };
-  }, [current, sent, fail, loadUsage, loadProposals]);
+  }, [current, sent, fail, loadUsage, loadProposals, speaker]);
+
+  useEffect(() => () => speaker.stop(), [speaker]);
 
   useLayoutEffect(() => {
     if (atBottom.current && list.current) list.current.scrollTop = list.current.scrollHeight;
@@ -343,6 +376,9 @@ export function Chat({ user, onLogout }: { user: User; onLogout: () => void }) {
     setMenu(false);
     setShowMemory(false);
     if (id === current) return;
+    speaker.stop();
+    setHeard("");
+    setHint("");
     setCurrent(id);
     setItems([]);
     setLive(null);
@@ -351,9 +387,12 @@ export function Chat({ user, onLogout }: { user: User; onLogout: () => void }) {
     atBottom.current = true;
   }
 
-  async function send(body: string) {
+  const toHermes = delegate && hermes === "ok";
+
+  async function send(body: string, voice = false) {
     if (!body.trim() || busy || live) return;
     setBusy(true);
+    speaker.stop();
     setError("");
     try {
       let id = current;
@@ -362,28 +401,47 @@ export function Chat({ user, onLogout }: { user: User; onLogout: () => void }) {
           .id;
         setCurrent(id);
       }
-      const payload = { text: body, model: model || null, research: research && search !== "not_configured" };
+      const payload = {
+        text: body,
+        model: model || null,
+        research: !toHermes && research && search !== "not_configured",
+        agent: toHermes ? "hermes" : "main",
+        input_mode: voice ? "voice" : "text",
+      };
       // The same key on a retry: if only the reply got lost, the message is not sent twice.
       const fingerprint = JSON.stringify([id, payload]);
       if (unsent.current.body !== fingerprint) unsent.current = { body: fingerprint, key: crypto.randomUUID() };
-      await call(`/conversations/${id}/messages`, {
+      const { task_id } = await call<{ task_id: string }>(`/conversations/${id}/messages`, {
         method: "POST",
         user,
         body: payload,
         headers: { "idempotency-key": unsent.current.key },
       });
       unsent.current = { body: "", key: "" };
-      setText("");
+      if (voice) speaker.start(task_id);
+      else setText("");
       setFailed("");
       atBottom.current = true;
       setSent((n) => n + 1);
       if (!items.length) void loadConversations();
     } catch (e) {
+      if (voice) setText((t) => [t, body].filter(Boolean).join("\n")); // so the words are not lost
       fail(e);
     } finally {
       setBusy(false);
     }
   }
+
+  function interrupt() {
+    speaker.stop();
+    if (live) void act(`/tasks/${live.taskId}/cancel`, "POST");
+  }
+
+  useEffect(() => {
+    if (!heard || live || busy) return;
+    setHeard("");
+    void send(heard, true);
+  });
 
   async function act(path: string, method: string, body?: unknown) {
     setError("");
@@ -527,6 +585,7 @@ export function Chat({ user, onLogout }: { user: User; onLogout: () => void }) {
             </label>
           </form>
         )}
+        <VoiceChoice />
         <button className="quiet" onClick={logOut}>
           Wyloguj ({user.login})
         </button>
@@ -608,7 +667,9 @@ export function Chat({ user, onLogout }: { user: User; onLogout: () => void }) {
                 ? "Przygotowuję notatkę…"
                 : live.queries
                   ? `Szukam: ${live.queries.join(" · ")}`
-                  : "JARVIS odpowiada…"}
+                  : live.model?.startsWith("Hermes")
+                    ? "Hermes pracuje. To może potrwać do 10 minut…"
+                    : "JARVIS odpowiada…"}
           </p>
           <p role="alert" className="error">
             {failed || (unanswered && !busy ? "Ta wiadomość nie ma odpowiedzi." : "")}
@@ -629,6 +690,9 @@ export function Chat({ user, onLogout }: { user: User; onLogout: () => void }) {
         >
           <p role="alert" className="error">
             {error}
+          </p>
+          <p role="status" className="muted">
+            {hint}
           </p>
           <textarea
             aria-label="Wiadomość"
@@ -652,14 +716,41 @@ export function Chat({ user, onLogout }: { user: User; onLogout: () => void }) {
             <label className="check">
               <input
                 type="checkbox"
-                checked={research && search !== "not_configured"}
-                disabled={search === "not_configured"}
+                checked={!toHermes && research && search !== "not_configured"}
+                disabled={toHermes || search === "not_configured"}
                 onChange={(e) => setResearch(e.target.checked)}
               />
               Szukaj w sieci{search === "not_configured" && " (brak klucza)"}
             </label>
-            {live ? (
-              <button type="button" onClick={() => act(`/tasks/${live.taskId}/cancel`, "POST")}>
+            {hermes !== "off" && (
+              <label className="check">
+                <input
+                  type="checkbox"
+                  checked={toHermes}
+                  disabled={hermes !== "ok"}
+                  onChange={(e) => {
+                    setDelegate(e.target.checked);
+                    setHint(e.target.checked ? "Hermes sam szuka w sieci i widzi tylko tę jedną wiadomość." : "");
+                  }}
+                />
+                Zleć Hermesowi{hermes !== "ok" && ` (${STATES[hermes] ?? "sprawdzam"})`}
+              </label>
+            )}
+            <Mic
+              user={user}
+              onPress={() => {
+                interrupt();
+                speaker.unlock();
+              }}
+              onText={(words) => {
+                setHeard(words);
+                if (!voices().length)
+                  setHint("To urządzenie nie ma polskiego głosu, więc odpowiedź będzie tylko na piśmie. Dodasz go w ustawieniach systemu.");
+              }}
+              onHint={setHint}
+            />
+            {live || speaking ? (
+              <button type="button" onClick={interrupt}>
                 Zatrzymaj
               </button>
             ) : (

@@ -52,7 +52,7 @@ Direct answers should be the normal case. Each layer of agents adds cost: Hermes
 | Tasks running at once | 4 | Queued |
 | Steps per task | 12 | Task stops, partial result returned |
 | Same tool call with the same arguments | 2 | Loop detected, task stops |
-| Task timeout | 3 min interactive, 15 min background | `timed_out` |
+| Task timeout | 3 min interactive, 10 min for Hermes | `timed_out` |
 | Task budget | $0.15, or $0.50 for chat and Hermes | Task stops |
 | Daily budget | $2 per UTC day, set by the user | Paid calls stop, also with a chosen model. The local model still works. |
 
@@ -80,7 +80,7 @@ stateDiagram-v2
 
 - **Lease:** a worker renews its claim. If it dies, the claim expires and the task can be claimed again.
 - **Retry:** only for temporary errors and only when no side effect happened. Two attempts at most.
-- **Cancel:** the loop checks before each step. For Hermes, Core calls `/stop` and waits for a final status. `/stop` exists [D] but was not tested.
+- **Cancel:** the loop checks before each step. For Hermes, Core calls `/stop`. A running answer ended in 0.6 s [T].
 - **A write with an unknown result** is never retried. It is checked, or handed to the user.
 
 ## Model router
@@ -112,12 +112,23 @@ Model names live in a config file, never in code. Capabilities come from that fi
 |---|---|
 | Start a task | `POST /v1/runs`, with the task ID as `Idempotency-Key` |
 | Progress | `GET /v1/runs/{id}/events`, mapped to `task_events` |
-| Recover after a restart | `GET /v1/runs/{id}` using the saved `external_ref` |
+| Worker restarted | The same `POST` again. The key returns the same run, so nothing runs twice [T]. `external_ref` keeps the run ID for looking things up. |
+| Hermes restarted | The task fails with `hermes_unavailable` or `hermes_lost`. Nothing is sent again by itself, because it may have cost money. |
+| Finished | `GET /api/sessions/{id}/messages` gives the raw tool results. Links to pages that are not in them are replaced; with no page at all the task fails with `hermes_no_search`, and an answer from search snippets alone gets a warning. |
 | Cancel | `POST /v1/runs/{id}/stop` |
-| Hermes asks for approval | Deny automatically and record it. In `web` mode it should not happen. |
-| Hermes asks a question | Shown to the user as a task question, or the task fails |
+| Hermes asks for approval | The run is stopped and the task fails. In `web` mode it should not happen. |
+| Hermes asks a question | The run is stopped and the task fails |
+| A tool other than `web_search` and `web_extract` starts | The run is stopped and the task fails |
 
-Contract tests run against the pinned Hermes image, and must pass before any upgrade.
+`scripts/smoke.sh` runs a task, a refused terminal call and a stop against the pinned image, also in CI. It must pass before any upgrade.
+
+Core names the model for each run, with the same rules as for research, among the providers Hermes has a key for. Hermes gets one message, not the chat or the notes. `infrastructure/hermes.yaml` pins the tools, 15 steps and 9 minutes as managed config.
+
+That check exists because Qwen3.5 9B answered one of three test tasks without searching, with prices and three dead links [T]. With the check, five of five tasks searched and every link worked, but two of three price comparisons still had wrong prices, copied wrongly from the snippets [T].
+
+Search and page reading are pinned to one company, Exa. By default Hermes 1.0.8 picked DuckDuckGo through a scraping library, could not open pages with it, and sent failed queries on to other companies [T].
+
+**The address of the local model must be set there.** Without it Hermes 1.0.8 sent a task for the local model to openrouter.ai [T].
 
 Core does not read Hermes files, use its memory, or use its scheduler.
 

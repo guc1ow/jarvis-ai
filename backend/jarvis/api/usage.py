@@ -26,6 +26,7 @@ async def models(user: User, request: Request) -> dict:
             for m in MODELS.values()
         ],
         "search": state.get("perplexity", "unknown"),
+        "hermes": state.get("hermes", "unknown"),
     }
 
 

@@ -29,7 +29,7 @@ OpenClaw, Redis, Celery, pgvector, an Android app, wake word, schedules, app int
 
 - Approval of the MVP. The code then goes to the `jarvis-ai` repository.
 - Docker on the Mac.
-- API keys: Anthropic **or** OpenAI for slice 1, Perplexity for slice 2, a speech provider for slice 4. They go into local secret files, never into chat.
+- API keys: Anthropic **or** OpenAI for slice 1, Perplexity for slice 2. Slice 4 needs none. They go into local secret files, never into chat.
 - About 30 short Polish recordings for slice 4.
 
 ### Running cost, estimated
@@ -40,7 +40,7 @@ OpenClaw, Redis, Celery, pgvector, an Android app, wake word, schedules, app int
 | Cheap chat | The same on Haiku 5.5 | under $1 |
 | Research | 10 searches a day, model tokens not included | about $1.50 |
 | Hermes | 5 tasks a day at about $0.12 each | about $18 |
-| Voice | Depends on the provider chosen in slice 4 | not estimated |
+| Voice | Runs on the Mac | $0 |
 
 These are calculations from list prices, not measurements, and cache writes are left out. The proposed limit of $2 a day caps the month at about $60 for calls Core makes. The Hermes key needs its own limit at the vendor.
 

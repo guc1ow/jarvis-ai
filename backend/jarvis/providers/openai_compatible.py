@@ -18,11 +18,8 @@ class OpenAICompatibleProvider:
     async def stream(self, request: Request) -> AsyncIterator[TextDelta | Done]:
         model = request.model
         if self._local:
-            chat_models = [m for m in await self.models() if "embed" not in m]
-            if not chat_models:
-                raise ProviderError("unavailable", "no model loaded")
             # Hidden reasoning takes minutes on a home computer. LM Studio ignores the other switches for it.
-            model, limits = chat_models[0], {"max_tokens": request.max_output, "reasoning_effort": "none"}
+            model, limits = await self.loaded(), {"max_tokens": request.max_output, "reasoning_effort": "none"}
         else:
             # store=False: OpenAI must not keep the conversation for its dashboard
             limits = {"max_completion_tokens": request.max_output, "store": False}
@@ -61,6 +58,13 @@ class OpenAICompatibleProvider:
         except openai.APIError as e:
             raise ProviderError("unavailable", type(e).__name__) from e
         yield Done(usage, outcome)
+
+    async def loaded(self) -> str:
+        """The first chat model a local server lists."""
+        for model in await self.models():
+            if "embed" not in model:
+                return model
+        raise ProviderError("unavailable", "no model loaded")
 
     async def models(self) -> list[str]:
         try:
