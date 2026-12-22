@@ -58,6 +58,8 @@ const FAILED: Record<string, string> = {
   hermes_failed: "Hermes nie dokończył zadania. Sprawdź jego klucz i środki na koncie dostawcy.",
   hermes_local_failed:
     "Model lokalny nie poradził sobie z zadaniem Hermesa. W LM Studio ustaw mu kontekst co najmniej 64 000 tokenów.",
+  hermes_no_search:
+    "Hermes niczego nie znalazł w sieci, więc odrzuciłem jego odpowiedź: byłaby z głowy modelu. Spróbuj jeszcze raz.",
   hermes_asked: "Hermes chciał zgody albo dodatkowej odpowiedzi, więc został zatrzymany. Napisz zadanie dokładniej.",
   hermes_tool: "Hermes sięgnął po niedozwolone narzędzie, więc został zatrzymany.",
   refused: "Model odmówił odpowiedzi.",

@@ -136,6 +136,8 @@ services:
       HERMES_SKIP_CONFIG_MIGRATION: "1"
       API_SERVER_ENABLED: "true"
       API_SERVER_HOST: 0.0.0.0
+      WEB_BACKEND: ${HERMES_WEB_BACKEND:-exa}
+      SEARXNG_URL: ${HERMES_SEARXNG_URL:-}
       LM_BASE_URL: ${HERMES_MODEL_URL-http://host.docker.internal:1234/v1}
     volumes: ["./hermes.yaml:/etc/hermes/config.yaml:ro"]
     secrets: [hermes_server_key, hermes_anthropic_api_key, hermes_openai_api_key]

@@ -5,6 +5,12 @@ platform_toolsets:
   cron: []
 # JARVIS names the model for each task. Without this address a local task would go to openrouter.ai instead.
 model: { provider: lmstudio, base_url: "${LM_BASE_URL}" }
+web:
+  # Exa's public endpoint, which needs no key and has a rate limit. It gets the queries and the page addresses.
+  backend: "${WEB_BACKEND}"
+  # Otherwise a failed search goes on to the next company: a rescue, or the other vendors of the free tier.
+  keyless_rescue: false
+  provider_tier: { exa: free, parallel: paid, firecrawl: paid, keenable: paid }
 agent:
   max_turns: 15
   run_budget_seconds: 540 # less than the 10 minutes JARVIS gives the task

@@ -18,6 +18,7 @@ STEPS = [
 ]
 DONE = {
     "status": "completed",
+    "session_id": "s1",
     "output": "12 zł (https://a.example/1)",
     "usage": {
         "input_tokens": 30_000,
@@ -27,12 +28,21 @@ DONE = {
         "total_tokens": 31_000,
     },
 }
+FOUND = [
+    {"role": "user", "content": "https://c.example/asked"},
+    {
+        "role": "tool",
+        "content": '<untrusted_tool_result source="web_search">\n{"success": true, "data": {"web": [{"title": "Kawa",'
+        ' "url": "https://a.example/1", "description": "12 z\u0142"}]}}\n</untrusted_tool_result>',
+    },
+]
 
 
 class FakeHermes:
     """The part of the Hermes run API that Core uses, as recorded from version 1.0.8."""
 
-    def __init__(self, steps=STEPS, result=DONE, hang=False, refuse=None):
+    def __init__(self, steps=STEPS, result=DONE, hang=False, refuse=None, found=FOUND):
+        self.found = found
         self.steps, self.result, self.hang, self.refuse = steps, result, hang, refuse
         self.runs, self.bodies, self.stopped = {}, [], []
 
@@ -53,6 +63,8 @@ class FakeHermes:
             return httpx.Response(202, json={"run_id": run, "status": "started"})
         if path.endswith("/events"):
             return httpx.Response(200, content=self.stream())
+        if path == "/api/sessions/s1/messages":
+            return httpx.Response(200, json={"data": self.found})
         if path.endswith("/stop"):
             self.stopped.append(path.split("/")[3])
             return httpx.Response(200, json={"status": "stopping"})
@@ -139,6 +151,7 @@ def test_local_model_is_free_and_does_not_reason(api, conversation, app_dsn, db)
         (FakeHermes(refuse=429), "hermes_busy", 0, 0),
         (FakeHermes(refuse=401), "hermes_unavailable", 0, 0),
         (FakeHermes(steps=[], result={"status": "failed", "output": "x", "usage": {}}), "hermes_failed", 0, 1),
+        (FakeHermes(steps=[], found=FOUND[:1]), "hermes_no_search", 32_000, 1),
         (FakeHermes(result=None), "hermes_lost", bridge.RESERVE, 1),
         (FakeHermes(steps=[{"event": "approval.request"}], hang=True), "hermes_asked", bridge.RESERVE, 1),
         (
@@ -156,6 +169,26 @@ def test_failures_are_named_and_stop_the_run(api, conversation, app_dsn, db, fak
     assert (money(db) or (0, 0)) == (0, cost)
     assert not fake or len(fake.stopped) == stops
     assert len(messages(api, conversation)) == 1
+
+
+def test_only_pages_that_the_tools_returned_stay_as_links():
+    opened = {
+        "results": [
+            {"url": "https://a.example/ok", "title": "A", "content": "x\nhttps://a.example/deep\ny", "error": None},
+            {"url": "https://b.example/made-up", "title": "", "content": "", "error": "HTTP 404 from origin"},
+        ]
+    }
+    failed = {"success": False, "error": "no results for https://d.example"}
+    rows = [{"role": "tool", "content": json.dumps(o)} for o in (opened, failed)]
+    seen = bridge.seen_pages([*FOUND, *rows, {"role": "assistant", "content": "https://e.example"}])
+    assert seen == {"a.example/1", "a.example/ok", "a.example/deep"}
+    kept = "[A](https://www.a.example/ok/) i https://a.example/deep. `curl https://x.example`"
+    assert bridge.check_links(kept, seen) == kept
+    made_up = "40 zł ([VPS](https://b.example/made-up)), https://d.example/a_(b)."
+    assert bridge.check_links(made_up, seen) == "40 zł (VPS [brak źródła]), [brak źródła]."
+    # A result that Hermes has cut is not valid JSON any more.
+    cut = {"role": "tool", "content": json.dumps(opened)[:-20]}
+    assert bridge.seen_pages([cut]) == {"a.example/ok", "a.example/deep"}
 
 
 def test_a_model_without_a_key_in_hermes_is_not_swapped(api, conversation, app_dsn):

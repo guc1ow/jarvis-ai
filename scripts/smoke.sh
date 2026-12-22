@@ -5,7 +5,7 @@ TMP="$(mktemp -d)"
 export JARVIS_SECRETS="$TMP/secrets" JARVIS_BACKUPS="$TMP/backups" JARVIS_VAULT="$TMP/vault"
 # A fake model and a fake search run inside the worker container.
 export LOCAL_MODEL_URL=http://127.0.0.1:1234/v1 PERPLEXITY_URL=http://127.0.0.1:1234
-export JARVIS_HERMES=1 HERMES_MODEL_URL=http://worker:1234/v1
+export JARVIS_HERMES=1 HERMES_MODEL_URL=http://worker:1234/v1 HERMES_WEB_BACKEND=searxng HERMES_SEARXNG_URL=http://worker:1234
 source "$(dirname "${BASH_SOURCE[0]}")/_common.sh"
 trap 'dc --profile tools --profile hermes down -v --remove-orphans >/dev/null 2>&1; rm -rf "$TMP"' EXIT
 
@@ -75,10 +75,12 @@ expect "the speech container has no internet access" "$(dc exec -T speech python
 import socket
 try: socket.create_connection(("1.1.1.1", 80), 3); print("open")
 except OSError: print("closed")')" closed
-# The fake model first asks Hermes for a terminal command and answers only when that was refused.
+# The fake model first asks Hermes for a terminal command, then searches, then answers.
 events="$URL$(api -X POST "$chat" -H 'idempotency-key: smoke-test-3' -d '{"text":"zbadaj","model":"local","agent":"hermes"}' | field events_url)"
 expect "Hermes does a task, without a terminal" "$(api -N -m 60 "$events" | grep -c '"status": "succeeded"')" 1
 expect "and its answer says where it is from" "$(api "$chat" | grep -c '"text":"To jest [^}]*"model":"Hermes · Lokalny')" 1
+expect "a made-up link is marked" \
+  "$(api "$chat" | grep -c 'Link \[z wyszukiwarki\](https://a.example/1) i zmyślony \[brak źródła\]')" 1
 task="$(api -X POST "$chat" -H 'idempotency-key: smoke-test-4' -d '{"text":"zbadaj","model":"local","agent":"hermes"}' | field task_id)"
 api -N -m 20 "$URL/api/v1/tasks/$task/events" | grep -m1 -q '^event: text.delta' || true
 api -o /dev/null -X POST "$URL/api/v1/tasks/$task/cancel"
