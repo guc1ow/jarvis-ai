@@ -11,6 +11,7 @@ from test_chat import Fake, messages, send, task, work
 
 from jarvis.core.memory import notes, sync
 from jarvis.core.memory.vault import SETTLE_SECONDS, Vault, file_name
+from jarvis.core.orchestrator import chat as chat_module
 from jarvis.core.task_manager.queue import TaskFailed
 from jarvis.providers.perplexity import SourceRecord
 
@@ -263,6 +264,23 @@ def test_recall_in_a_new_chat(api, app_dsn, remember):
     assert answer["memories"] == [{"id": note["id"], "title": "Kawa"}]
     prompt, answer = ask(api, app_dsn, "Ile to jest 2+2?")
     assert prompt == "Ile to jest 2+2?" and answer["memories"] is None
+
+
+def test_marks_copied_from_the_prompt_are_not_shown(api, conversation, app_dsn, monkeypatch):
+    streamed, emit = [], chat_module.emit
+
+    async def _emit(pool, task_id, kind, data):
+        if kind == "text.delta":
+            streamed.append(data["text"])
+        await emit(pool, task_id, kind, data)
+
+    monkeypatch.setattr(chat_module, "emit", _emit)
+    mark = "0123456789abcdef"
+    parts = ("Tak, a <", " b. <no", f"tes-{mark}", ">Kawa", f"</notes-{mark}> i <b", "r>")
+    send(api, conversation, "Czy a < b?")
+    work(app_dsn, {"anthropic": Fake(*(step for part in parts for step in (part, 0.11)))})  # each part goes out alone
+    assert len(streamed) > 2 and "".join(streamed) == "Tak, a < b. Kawa i <br>"
+    assert messages(api, conversation)[-1]["text"] == "Tak, a < b. Kawa i <br>"
 
 
 def test_projects_do_not_see_each_other(api, app_dsn, vault, remember):

@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+import re
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -26,6 +27,9 @@ MAX_OUTPUT = {"cheap": 4096, "strong": 8192, "max": 8192, "local": 4096}
 FLUSH_SECONDS = 0.1
 # Characters per token. Low on purpose: Polish needs more tokens than English, and a reservation must not be too small.
 CHARS_PER_TOKEN = 2
+# The marks around notes and sources in a prompt. Small models copy them into the answer.
+_MARK = re.compile(r"</?(?:notes|sources)-[0-9a-f]{16}>")
+_OPEN_MARK = re.compile(r"<[/\w-]{0,30}\Z")
 TRY_NEXT = {"rate_limited", "auth", "unavailable"}
 
 SYSTEM = """You are JARVIS, a personal assistant. Answer in the language the user writes in.
@@ -86,14 +90,17 @@ class _Answer:
         self._sent, self._last = 0, 0.0
 
     async def add(self, text: str) -> None:
-        self.text += text
+        self.text = _MARK.sub("", self.text + text)
         if time.monotonic() - self._last >= FLUSH_SECONDS:
             await self.flush()
 
-    async def flush(self) -> None:
-        if self.shown and len(self.text) > self._sent:
-            await emit(self.pool, self.task_id, "text.delta", {"text": self.text[self._sent :]})
-            self._sent, self._last = len(self.text), time.monotonic()
+    async def flush(self, final: bool = False) -> None:
+        # What may be the start of a mark waits until the rest of it is here.
+        part = None if final else _OPEN_MARK.search(self.text)
+        end = part.start() if part else len(self.text)
+        if self.shown and end > self._sent:
+            await emit(self.pool, self.task_id, "text.delta", {"text": self.text[self._sent : end]})
+            self._sent, self._last = end, time.monotonic()
 
 
 async def emit(pool: AsyncConnectionPool, task_id: str, kind: str, data: dict) -> None:
@@ -232,7 +239,7 @@ async def _answer(
                 await answer.add(event.text)
             elif isinstance(event, Done):
                 usage, outcome = event.usage, event.outcome
-        await answer.flush()
+        await answer.flush(final=True)
         if outcome == "refused" and not answer.text:
             raise TaskFailed("refused")
         if not answer.text:

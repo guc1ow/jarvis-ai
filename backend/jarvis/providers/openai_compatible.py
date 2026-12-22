@@ -21,7 +21,8 @@ class OpenAICompatibleProvider:
             chat_models = [m for m in await self.models() if "embed" not in m]
             if not chat_models:
                 raise ProviderError("unavailable", "no model loaded")
-            model, limits = chat_models[0], {"max_tokens": request.max_output}
+            # Hidden reasoning takes minutes on a home computer. LM Studio ignores the other switches for it.
+            model, limits = chat_models[0], {"max_tokens": request.max_output, "reasoning_effort": "none"}
         else:
             # store=False: OpenAI must not keep the conversation for its dashboard
             limits = {"max_completion_tokens": request.max_output, "store": False}

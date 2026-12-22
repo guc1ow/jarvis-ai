@@ -212,7 +212,7 @@ Prices are US dollars per 1M tokens, input / output.
 | Anthropic | Haiku 5.5 0.10 / 0.50 (prompts up to 100K), Sonnet 5.6 2 / 10, Opus 5.6 4 / 20, Fable 5.2 8 / 40 | Price list dated 10 December 2026 |
 | [OpenAI](https://developers.openai.com/api/docs/pricing) | gpt-6-luna 0.10 / 0.50, gpt-6.1-terra 1 / 5, gpt-6.2-sol 2 / 10, gpt-6.3-astra 8 / 40 | Read 21 December 2026 |
 | [Google](https://ai.google.dev/pricing) | 3.8-flash 0.75 / 3.75, **doubling to 1.50 / 7.50 on 1 January 2027** | From a stored copy of the page. Perplexity already lists newer Gemini 4 models. Recheck before building. |
-| LM Studio | Whatever you load | No per-token price. The Mac's memory decides what fits. Which models run well was not checked. |
+| LM Studio | Whatever you load | No per-token price. The Mac's memory decides what fits. Qwen3.5 9B answers in 7 to 19 seconds with reasoning off, and runs into the 3-minute limit with it on [T]. Others were not checked. |
 
 **Differences that affect the design [D]**
 

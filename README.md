@@ -9,7 +9,7 @@ Turn on "Szukaj w sieci" and the answer rests on web sources that you can open n
 Press "Zapamiętaj" under an answer, or start a message with "Zapamiętaj", and JARVIS proposes a note. Once you approve it, it lands in Obsidian and JARVIS uses it in later chats.
 Voice and agents are not built yet.
 
-Tested with fake providers only: no call to a real model or to Perplexity has been made yet.
+Chat and notes were tried for real with Qwen3.5 9B in LM Studio on a Mac. Anthropic, OpenAI and Perplexity were tested with fakes only.
 
 ## Start
 
@@ -32,7 +32,7 @@ Use at least one model. Keys stay on your computer, in `secrets/`, which git ign
 | Anthropic | Paste an [API key](https://platform.claude.com/settings/keys) into `secrets/anthropic_api_key` |
 | OpenAI | Paste an [API key](https://platform.openai.com/api-keys) into `secrets/openai_api_key` |
 | Perplexity, for web search | Paste an [API key](https://console.perplexity.ai/project/keys) into `secrets/perplexity_api_key`. $5 per 1,000 searches, plus the model. |
-| LM Studio | Load a model, start its server on port 1234, and pick "Lokalny" in the chat. Free, never chosen automatically. |
+| LM Studio | Load one model, start its server on port 1234, and pick "Lokalny" in the chat. JARVIS uses the first chat model that LM Studio lists, and asks it to answer without hidden reasoning, which can take minutes. Free, never chosen automatically. |
 
 Run `scripts/start.sh` again after changing a key. An API key is billed separately from a ChatGPT or Claude subscription.
 Set a spending limit at the provider too: the daily limit in JARVIS counts only the calls JARVIS makes.
