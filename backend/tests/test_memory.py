@@ -169,7 +169,7 @@ def test_draft_without_a_note(api, conversation, app_dsn):
     sent = send(api, conversation, "zapamiętaj to")
     work(app_dsn, {"anthropic": Draft("NONE")})
     assert task(api, sent)["error"] == "nothing_to_remember"
-    assert messages(api, conversation)[-1]["text"] == "Jasne." and waiting(api) == []
+    assert messages(api, conversation)[-1]["text"] == chat_module.CONFIRM and waiting(api) == []
 
 
 @pytest.mark.parametrize(
@@ -179,6 +179,29 @@ def test_draft_without_a_note(api, conversation, app_dsn):
 def test_secrets_are_refused(secret):
     with pytest.raises(TaskFailed, match="secret_in_note"):
         notes.parse_draft(f"Tytuł\n\n{secret}")
+
+
+def test_plain_request_is_confirmed_without_a_model(api, conversation, app_dsn):
+    fake = Draft()
+    send(api, conversation, "Zapamiętaj, że lubię kawę bez cukru")
+    work(app_dsn, {"anthropic": fake})
+    assert [r.system for r in fake.requests] == [notes.DRAFT_SYSTEM]
+    assert messages(api, conversation)[-1]["text"] == chat_module.CONFIRM and len(waiting(api)) == 1
+
+    fake = Draft()
+    send(api, conversation, "Zapamiętaj, że lubię kawę. Ile kofeiny ma espresso?")
+    work(app_dsn, {"anthropic": fake})
+    assert [r.system for r in fake.requests] == [chat_module.SYSTEM, notes.DRAFT_SYSTEM]
+
+
+def test_tags_without_their_label():
+    draft = "Termin egzaminu\n{}\n\nEgzamin jest 14 marca."
+    assert notes.parse_draft(draft.format("Chemia, Egzamin, Nauka")) == (
+        "Termin egzaminu",
+        ["chemia", "egzamin", "nauka"],
+        "Egzamin jest 14 marca.",
+    )
+    assert notes.parse_draft(draft.format("Uczę się, bo lubię."))[1] == []
 
 
 def test_source_numbers_without_sources_are_removed(propose):

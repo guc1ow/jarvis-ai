@@ -130,7 +130,11 @@ def parse_draft(text: str) -> tuple[str, list[str], str]:
     tags = []
     while lines and not lines[0].strip():
         lines.pop(0)
-    if lines and (m := re.match(r"\W*(?:tags|tagi)\W*:\W*(.*)", lines[0], re.IGNORECASE)):
+    m = lines and re.match(r"\W*(?:tags|tagi)\W*:\W*(.*)", lines[0], re.IGNORECASE)
+    if not m and len(lines) > 2 and not lines[1].strip():
+        # Small models leave "Tags:" out: a line of short words with commas, alone above the note.
+        m = re.fullmatch(r"\s*((?:[\w-]+(?: [\w-]+)?, *){1,5}[\w-]+(?: [\w-]+)?)\s*", lines[0])
+    if m:
         lines.pop(0)
         tags = [re.sub(r"[^\w/-]+", "-", t.strip().lower()).strip("-/") for t in m[1].split(",")]
     body = "\n".join(lines)

@@ -43,6 +43,9 @@ Point out mistakes in the user's reasoning plainly.
 Always answer in the language of the user's last message."""
 
 
+CONFIRM = "Przygotowuję notatkę. Zapiszę ją, gdy ją zatwierdzisz."
+
+
 def _tokens(text: str) -> int:
     return len(text) // CHARS_PER_TOKEN + 1
 
@@ -118,24 +121,35 @@ def make_handler(
         if task.agent == "memory":
             await remember(task, task.input["message_id"])
             return {"outcome": "ok"}
-        result = await reply(task)
         async with pool.connection() as conn:
-            question, answer_id = await (
-                await conn.execute(
-                    "SELECT q.content->>'text', a.id FROM messages q, messages a WHERE q.id = %s AND a.task_id = %s",
-                    (task.input["message_id"], task.id),
-                )
+            question = await (
+                await conn.execute("SELECT content->>'text' FROM messages WHERE id = %s", (task.input["message_id"],))
             ).fetchone()
-        if notes.REMEMBER.match(question):
-            await remember(task, answer_id)
+        wants_note = notes.REMEMBER.match(question[0])
+        if wants_note and "?" not in question[0] and not task.input.get("research"):
+            await confirm(task)
+            await remember(task, task.input["message_id"])
+            return {"outcome": "ok"}
+        result = await reply(task)
+        if wants_note:
+            async with pool.connection() as conn:
+                answer = await (await conn.execute("SELECT id FROM messages WHERE task_id = %s", (task.id,))).fetchone()
+            await remember(task, answer[0])
         return result
+
+    async def confirm(task: Task) -> None:
+        """Answer a plain "remember this" without a model: small ones claim that it is saved already."""
+        await emit(pool, task.id, "text.reset", {})
+        await emit(pool, task.id, "text.delta", {"text": CONFIRM})
+        async with pool.connection() as conn:
+            await _save_answer(conn, task, {"text": CONFIRM}, True)
 
     async def remember(task: Task, message_id: int) -> None:
         await emit(pool, task.id, "memory.drafting", {})
         async with pool.connection() as conn:
             text = await notes.transcript(conn, task.conversation_id, message_id)
             healthy = await _healthy(conn)
-        # Small models follow the language rule only when it comes last.
+        # Small models forget the language rule when it stands far from the end.
         text = (
             f"Transcript:\n\n{text}\n\nWrite the title, the tags and the note in the language of the user's messages."
         )
@@ -308,10 +322,14 @@ async def _close(pool, task, model, reason, prompt, text, outcome, usage, prompt
                 content["memories"] = [{"id": n.id, "title": n.title} for n in prompt.memories]
             if prompt.sources:
                 content = {**content, "text": research.check_citations(text, prompt.sources), "research": True}
-            # Only the current attempt may write the answer.
-            await conn.execute(
-                "INSERT INTO messages (conversation_id, role, content, complete, task_id)"
-                " SELECT conversation_id, 'assistant', %s, %s, id FROM tasks WHERE id = %s AND attempt = %s"
-                " ON CONFLICT (task_id) DO UPDATE SET content = excluded.content, complete = excluded.complete",
-                (Jsonb(content), outcome in ("ok", "refused"), task.id, task.attempt),
-            )
+            await _save_answer(conn, task, content, outcome in ("ok", "refused"))
+
+
+async def _save_answer(conn, task: Task, content: dict, complete: bool) -> None:
+    # Only the current attempt may write the answer.
+    await conn.execute(
+        "INSERT INTO messages (conversation_id, role, content, complete, task_id)"
+        " SELECT conversation_id, 'assistant', %s, %s, id FROM tasks WHERE id = %s AND attempt = %s"
+        " ON CONFLICT (task_id) DO UPDATE SET content = excluded.content, complete = excluded.complete",
+        (Jsonb(content), complete, task.id, task.attempt),
+    )
