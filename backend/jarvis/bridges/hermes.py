@@ -42,6 +42,10 @@ _NOT_OPENED = re.compile(r'"url":\s*"([^"]*)",\s*"title":\s*"[^"]*",\s*"content"
 # Code is matched first, so it stays as it is.
 _LINK = re.compile(rf"```.*?(?:```|\Z)|`[^`\n]*`|\[([^\]\n]*)\]\(({_URL})[^)\n]*\)|<?({_URL})>?", re.DOTALL)
 _AFTER_URL = ".,;:!?*_'"
+ONLY_SNIPPETS = """
+
+---
+*JARVIS: Hermes nie otworzył żadnej strony, ma to tylko z fragmentów w wynikach wyszukiwania. Sprawdź ceny i daty.*"""
 
 
 def _same(url: str) -> str:
@@ -68,8 +72,8 @@ def check_links(text: str, seen: set[str]) -> str:
         if not url or _same(url) in seen:
             return m[0]
         if m[2]:
-            return f"{m[1]} [brak źródła]"
-        return "[brak źródła]" + url[len(url.rstrip(_AFTER_URL)) :]
+            return f"{m[1]} [link spoza wyników]"
+        return "[link spoza wyników]" + url[len(url.rstrip(_AFTER_URL)) :]
 
     return _LINK.sub(fix, text)
 
@@ -226,10 +230,13 @@ def make_handler(
                 output = status["output"].strip()[:RESULT_CHARS]
                 if not output:
                     raise TaskFailed("empty_answer")
-                seen = seen_pages(await hermes.messages(status["session_id"]))
+                rows = await hermes.messages(status["session_id"])
+                seen = seen_pages(rows)
                 if not seen:
                     raise TaskFailed("hermes_no_search")
                 text = check_links(output, seen)
+                if not seen_pages([m for m in rows if m.get("tool_name") == "web_extract"]):
+                    text += ONLY_SNIPPETS
                 outcome = "ok"
             elif status["status"] == "waiting_for_approval":
                 raise TaskFailed("hermes_asked")

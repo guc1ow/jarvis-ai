@@ -79,8 +79,8 @@ except OSError: print("closed")')" closed
 events="$URL$(api -X POST "$chat" -H 'idempotency-key: smoke-test-3' -d '{"text":"zbadaj","model":"local","agent":"hermes"}' | field events_url)"
 expect "Hermes does a task, without a terminal" "$(api -N -m 60 "$events" | grep -c '"status": "succeeded"')" 1
 expect "and its answer says where it is from" "$(api "$chat" | grep -c '"text":"To jest [^}]*"model":"Hermes · Lokalny')" 1
-expect "a made-up link is marked" \
-  "$(api "$chat" | grep -c 'Link \[z wyszukiwarki\](https://a.example/1) i zmyślony \[brak źródła\]')" 1
+expect "a made-up link and an answer without an opened page are marked" \
+  "$(api "$chat" | grep -c 'Link \[z wyszukiwarki\](https://a.example/1) i zmyślony \[link spoza wyników\].*nie otworzył żadnej strony')" 1
 task="$(api -X POST "$chat" -H 'idempotency-key: smoke-test-4' -d '{"text":"zbadaj","model":"local","agent":"hermes"}' | field task_id)"
 api -N -m 20 "$URL/api/v1/tasks/$task/events" | grep -m1 -q '^event: text.delta' || true
 api -o /dev/null -X POST "$URL/api/v1/tasks/$task/cancel"

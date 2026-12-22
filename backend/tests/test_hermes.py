@@ -32,16 +32,22 @@ FOUND = [
     {"role": "user", "content": "https://c.example/asked"},
     {
         "role": "tool",
+        "tool_name": "web_search",
         "content": '<untrusted_tool_result source="web_search">\n{"success": true, "data": {"web": [{"title": "Kawa",'
         ' "url": "https://a.example/1", "description": "12 z\u0142"}]}}\n</untrusted_tool_result>',
     },
 ]
+OPENED = {
+    "role": "tool",
+    "tool_name": "web_extract",
+    "content": '{"results": [{"url": "https://a.example/1", "title": "Kawa", "content": "12", "error": null}]}',
+}
 
 
 class FakeHermes:
     """The part of the Hermes run API that Core uses, as recorded from version 1.0.8."""
 
-    def __init__(self, steps=STEPS, result=DONE, hang=False, refuse=None, found=FOUND):
+    def __init__(self, steps=STEPS, result=DONE, hang=False, refuse=None, found=(*FOUND, OPENED)):
         self.found = found
         self.steps, self.result, self.hang, self.refuse = steps, result, hang, refuse
         self.runs, self.bodies, self.stopped = {}, [], []
@@ -185,10 +191,16 @@ def test_only_pages_that_the_tools_returned_stay_as_links():
     kept = "[A](https://www.a.example/ok/) i https://a.example/deep. `curl https://x.example`"
     assert bridge.check_links(kept, seen) == kept
     made_up = "40 zł ([VPS](https://b.example/made-up)), https://d.example/a_(b)."
-    assert bridge.check_links(made_up, seen) == "40 zł (VPS [brak źródła]), [brak źródła]."
+    assert bridge.check_links(made_up, seen) == "40 zł (VPS [link spoza wyników]), [link spoza wyników]."
     # A result that Hermes has cut is not valid JSON any more.
     cut = {"role": "tool", "content": json.dumps(opened)[:-20]}
     assert bridge.seen_pages([cut]) == {"a.example/ok", "a.example/deep"}
+
+
+def test_an_answer_from_snippets_only_says_so(api, conversation, app_dsn):
+    ask(api, conversation)
+    work(app_dsn, FakeHermes(found=FOUND))
+    assert messages(api, conversation)[-1]["text"] == "12 zł (https://a.example/1)" + bridge.ONLY_SNIPPETS
 
 
 def test_a_model_without_a_key_in_hermes_is_not_swapped(api, conversation, app_dsn):

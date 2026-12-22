@@ -114,7 +114,7 @@ Model names live in a config file, never in code. Capabilities come from that fi
 | Progress | `GET /v1/runs/{id}/events`, mapped to `task_events` |
 | Worker restarted | The same `POST` again. The key returns the same run, so nothing runs twice [T]. `external_ref` keeps the run ID for looking things up. |
 | Hermes restarted | The task fails with `hermes_unavailable` or `hermes_lost`. Nothing is sent again by itself, because it may have cost money. |
-| Finished | `GET /api/sessions/{id}/messages` gives the raw tool results. Links to pages that are not in them are replaced; with no page at all the task fails with `hermes_no_search`. |
+| Finished | `GET /api/sessions/{id}/messages` gives the raw tool results. Links to pages that are not in them are replaced; with no page at all the task fails with `hermes_no_search`, and an answer from search snippets alone gets a warning. |
 | Cancel | `POST /v1/runs/{id}/stop` |
 | Hermes asks for approval | The run is stopped and the task fails. In `web` mode it should not happen. |
 | Hermes asks a question | The run is stopped and the task fails |
@@ -124,7 +124,7 @@ Model names live in a config file, never in code. Capabilities come from that fi
 
 Core names the model for each run, with the same rules as for research, among the providers Hermes has a key for. Hermes gets one message, not the chat or the notes. `infrastructure/hermes.yaml` pins the tools, 15 steps and 9 minutes as managed config.
 
-That check exists because Qwen3.5 9B answered one of three test tasks without searching, with prices and three dead links [T].
+That check exists because Qwen3.5 9B answered one of three test tasks without searching, with prices and three dead links [T]. With the check, five of five tasks searched and every link worked, but two of three price comparisons still had wrong prices, copied wrongly from the snippets [T].
 
 Search and page reading are pinned to one company, Exa. By default Hermes 1.0.8 picked DuckDuckGo through a scraping library, could not open pages with it, and sent failed queries on to other companies [T].
 

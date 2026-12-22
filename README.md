@@ -89,7 +89,7 @@ What it can and cannot do:
 - **Its search is the free, keyless endpoint of [Exa](https://exa.ai/docs/reference/exa-mcp)**, which sees each query and the address of each page it opens. It has a rate limit. To use your own [SearXNG](https://docs.searxng.org) for the queries, put `HERMES_WEB_BACKEND=searxng` and `HERMES_SEARXNG_URL=...` in `infrastructure/.env`; Hermes then cannot open pages.
 - What it writes, your question included, stays in the memory of the container until that restarts.
 - A task ends after 10 minutes or 15 steps. "Zatrzymaj" stops it in Hermes too.
-- JARVIS replaces a link with "[brak źródła]" when no web tool returned that page, and rejects an answer when nothing was found at all. It does **not** check that the page says what Hermes claims, and small local models do get facts and prices wrong. Open the link before you rely on it.
+- JARVIS replaces a link with "[link spoza wyników]" when no web tool returned that page, adds a warning when Hermes opened no page, and rejects an answer when nothing was found at all. It does **not** check that the page says what Hermes claims, and small local models do get facts and prices wrong: with Qwen3.5 9B, two of three price comparisons had wrong prices. Open the link before you rely on it.
 
 If JARVIS restarts during a task, it picks the same task up again after about a minute. If Hermes restarts, the task fails and you send it again.
 
