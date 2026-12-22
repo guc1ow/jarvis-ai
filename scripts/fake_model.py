@@ -1,4 +1,4 @@
-"""A slow fake of LM Studio's API for tests of the whole stack. Standard library only."""
+"""A slow fake of LM Studio's API and a fake Perplexity search for tests of the whole stack. Standard library only."""
 
 import json
 import time
@@ -17,8 +17,21 @@ ANSWER = """To jest **testowa** odpowiedź.
 print("koniec")
 ```
 
+Fakt z sieci [1], a tu dwa źródła [1, 2] i jedno zmyślone [7].
+
 ![obraz](https://example.com/x.png) <script>window.hacked = 1</script>
 """
+
+
+RESULTS = [
+    {
+        "title": "Pierwsza strona",
+        "url": "https://a.example/1",
+        "snippet": "Tekst pierwszej strony.",
+        "date": "2026-12-01",
+    },
+    {"title": "Druga strona", "url": "https://b.example/2", "snippet": "Tekst drugiej strony."},
+]
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -32,12 +45,17 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(json.dumps({"object": "list", "data": [{"id": "fake", "object": "model"}]}).encode())
 
     def do_POST(self) -> None:
-        self.rfile.read(int(self.headers["content-length"]))
+        body = self.rfile.read(int(self.headers["content-length"]))
+        if self.path == "/search":
+            self._start("application/json")
+            self.wfile.write(json.dumps({"id": "x", "results": RESULTS}).encode())
+            return
+        writing_queries = b"web search queries" in body
         self._start("text/event-stream")
-        words = ANSWER.split(" ")
+        words = ["testowe zapytanie"] if writing_queries else ANSWER.split(" ")
         for i, word in enumerate(words):
             self._send({"choices": [{"index": 0, "delta": {"content": (" " if i else "") + word}}]})
-            time.sleep(4 / len(words))
+            time.sleep(0 if writing_queries else 4 / len(words))
         self._send({"choices": [], "usage": {"prompt_tokens": 100, "completion_tokens": 50, "total_tokens": 150}})
         self.wfile.write(b"data: [DONE]\n\n")
 

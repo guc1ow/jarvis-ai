@@ -13,6 +13,7 @@ from jarvis.database import conninfo
 from jarvis.logs import correlation_id, setup_logging
 from jarvis.providers import registry
 from jarvis.providers.base import ModelProvider, ProviderError
+from jarvis.providers.perplexity import PerplexitySearch
 
 log = logging.getLogger("jarvis.worker")
 
@@ -94,7 +95,9 @@ async def _housekeeping(pool: AsyncConnectionPool, name: str) -> None:
         await asyncio.sleep(10)
 
 
-async def check_providers(pool: AsyncConnectionPool, providers: dict[str, ModelProvider]) -> None:
+async def check_providers(
+    pool: AsyncConnectionPool, providers: dict[str, ModelProvider], searcher: PerplexitySearch | None = None
+) -> None:
     async def state(name: str) -> str:
         if name not in providers:
             return "not_configured"
@@ -106,6 +109,8 @@ async def check_providers(pool: AsyncConnectionPool, providers: dict[str, ModelP
 
     names = ("anthropic", "openai", "local")
     states = await asyncio.gather(*map(state, names))
+    # Every search costs money, so a working key is not checked, only that there is one.
+    names, states = (*names, "perplexity"), [*states, "unknown" if searcher else "not_configured"]
     async with pool.connection() as conn:
         for name, value in zip(names, states, strict=True):
             await conn.execute(
@@ -115,10 +120,12 @@ async def check_providers(pool: AsyncConnectionPool, providers: dict[str, ModelP
             )
 
 
-async def _watch_providers(pool: AsyncConnectionPool, providers: dict[str, ModelProvider]) -> None:
+async def _watch_providers(
+    pool: AsyncConnectionPool, providers: dict[str, ModelProvider], searcher: PerplexitySearch | None
+) -> None:
     while True:
         try:
-            await check_providers(pool, providers)
+            await check_providers(pool, providers, searcher)
         except psycopg.OperationalError:
             log.exception("database unavailable")
         await asyncio.sleep(60)
@@ -131,9 +138,9 @@ async def main() -> None:
         asyncio.get_running_loop().add_signal_handler(sig, stop.set)
     async with AsyncConnectionPool(conninfo(), min_size=1, max_size=CONCURRENCY * 2 + 1, open=False) as pool:
         jobs = [asyncio.create_task(_housekeeping(pool, socket.gethostname()))]
-        providers = registry.build()
-        jobs.append(asyncio.create_task(_watch_providers(pool, providers)))
-        handlers = {"main": chat.make_handler(pool, providers)}
+        providers, searcher = registry.build(), registry.build_search()
+        jobs.append(asyncio.create_task(_watch_providers(pool, providers, searcher)))
+        handlers = {"main": chat.make_handler(pool, providers, searcher)}
         jobs += [asyncio.create_task(_loop(pool, handlers)) for _ in range(CONCURRENCY)]
         waiter = asyncio.create_task(stop.wait())
         # A loop only ends by crashing. Exit then, so Docker restarts the worker.

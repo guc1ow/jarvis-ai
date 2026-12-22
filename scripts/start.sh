@@ -10,8 +10,8 @@ for name in db_owner_password db_app_password backup_key; do
   file="$JARVIS_SECRETS/$name"
   [ -s "$file" ] || openssl rand -hex 32 >"$file"
 done
-# Paste your model keys into these files. An empty file means the provider is off.
-touch "$JARVIS_SECRETS/anthropic_api_key" "$JARVIS_SECRETS/openai_api_key"
+# Paste your keys into these files. An empty file means the provider is off.
+touch "$JARVIS_SECRETS"/{anthropic,openai,perplexity}_api_key
 # Readable for the container user. The folder itself is closed to other users.
 chmod 644 "$JARVIS_SECRETS"/*
 

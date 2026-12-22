@@ -360,6 +360,10 @@ Built in slice 1, see [002_chat.sql](../backend/jarvis/database/migrations/002_c
 | `provider_status` | The worker reports which models work. The API has no keys. |
 | `settings` | The daily limit per user |
 
+## Migration 003: research
+
+`sources.position`, unique within a task, is the number in a citation: `[1]` is position 1. Deleting a conversation also deletes its sources, unless a memory rests on them.
+
 ## Later migrations
 
 ```sql

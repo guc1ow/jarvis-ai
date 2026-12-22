@@ -9,9 +9,10 @@ from test_session import log_in
 from jarvis import worker
 from jarvis.core.model_router import router
 from jarvis.core.model_router.catalog import MODELS
-from jarvis.core.orchestrator import chat
+from jarvis.core.orchestrator import chat, research
 from jarvis.core.task_manager import queue
 from jarvis.providers.base import Done, ProviderError, TextDelta, Usage
+from jarvis.providers.perplexity import COST_MICROUSD, EXCERPT_CHARS
 
 
 class Fake:
@@ -46,19 +47,19 @@ def conversation(api):
     return api.post("/api/v1/conversations").json()["id"]
 
 
-def send(api, conversation, text="cześć", model=None, key=None):
+def send(api, conversation, text="cześć", model=None, key=None, research=False):
     return api.post(
         f"/api/v1/conversations/{conversation}/messages",
-        json={"text": text, "model": model},
+        json={"text": text, "model": model, "research": research},
         headers={"idempotency-key": key or str(uuid.uuid4())},
     )
 
 
-def work(dsn, providers, while_running=None):
+def work(dsn, providers, while_running=None, searcher=None):
     async def _run():
         async with AsyncConnectionPool(dsn, min_size=1, max_size=9, open=False) as pool:
-            await worker.check_providers(pool, providers)
-            jobs = [worker.run_one(pool, {"main": chat.make_handler(pool, providers)})]
+            await worker.check_providers(pool, providers, searcher)
+            jobs = [worker.run_one(pool, {"main": chat.make_handler(pool, providers, searcher)})]
             if while_running:
                 jobs.append(asyncio.to_thread(while_running))
             await asyncio.gather(*jobs)
@@ -295,6 +296,8 @@ def test_largest_chat_fits_the_task_budget():
     from jarvis.api.chat import TASK_BUDGET
 
     prompt = chat._tokens("x" * (chat.HISTORY_CHARS + len(chat.SYSTEM))) + 200
+    # A research prompt also carries the sources, with room for titles and links.
+    prompt += chat._tokens("x" * research.LIMIT * (EXCERPT_CHARS + 1000))
     for m in MODELS.values():
         cost = m.cost(Usage(cache_write_tokens=prompt, output_tokens=chat.MAX_OUTPUT[m.tier]))
-        assert cost <= TASK_BUDGET, m.id
+        assert cost + COST_MICROUSD + 10_000 <= TASK_BUDGET, m.id  # 10 000: writing the queries

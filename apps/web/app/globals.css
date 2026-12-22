@@ -313,7 +313,8 @@ article {
 
 .composer div {
   display: flex;
-  justify-content: space-between;
+  flex-wrap: wrap;
+  align-items: center;
   gap: 0.6rem;
 }
 
@@ -327,6 +328,63 @@ textarea {
 
 select {
   min-width: 0;
+}
+
+.composer div > button {
+  margin-left: auto;
+}
+
+.check {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-height: 2.75rem;
+}
+
+.check input {
+  width: 1.2rem;
+  min-height: 1.2rem;
+  accent-color: var(--cyan);
+}
+
+.cite {
+  min-width: 1.6rem;
+  min-height: 1.6rem;
+  margin: 0 0.1rem;
+  padding: 0 0.3rem;
+  color: var(--cyan);
+  background: #14304a;
+  font-size: 0.8rem;
+}
+
+.sources {
+  margin: 0.75rem 0;
+}
+
+.sources summary {
+  padding: 0.5rem 0;
+  cursor: pointer;
+}
+
+.sources ol {
+  margin: 0;
+  padding-left: 1.75rem;
+}
+
+.sources a {
+  color: var(--cyan);
+}
+
+.sources blockquote {
+  max-height: 16rem;
+  margin: 0 0 1rem;
+  padding: 0.75rem;
+  overflow: auto;
+  color: var(--muted);
+  background: var(--panel);
+  border-left: 3px solid var(--line);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 @media (max-width: 48rem) {

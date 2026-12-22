@@ -124,6 +124,7 @@ Core does not read Hermes files, use its memory, or use its scheduler.
 ## Result validation
 
 - A profile with an `output_schema` must return valid JSON for it. One repair attempt, then the task fails.
-- A research result must cite source IDs that exist in this task. Unknown IDs are removed and the claim is marked unverified.
+- A research answer must cite source numbers that exist in this task. An unknown number is replaced with "[brak źródła]". This proves that the source exists, not that it supports the claim.
+- Without sources there is no research answer: a failed or empty search ends the task with an error.
 - Numbers in finance or data answers must come from a tool result.
 - "Done" from an agent is not proof. Core checks the effect, for example that the file exists with the expected hash.

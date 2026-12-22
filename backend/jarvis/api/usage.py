@@ -24,7 +24,8 @@ async def models(user: User, request: Request) -> dict:
         "items": [
             {"id": m.id, "label": m.label, "tier": m.tier, "state": state.get(m.provider, "unknown")}
             for m in MODELS.values()
-        ]
+        ],
+        "search": state.get("perplexity", "unknown"),
     }
 
 
