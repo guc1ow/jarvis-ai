@@ -2,6 +2,7 @@
 # Start JARVIS. The first run creates the secrets and asks for the owner login.
 source "$(dirname "${BASH_SOURCE[0]}")/_common.sh"
 
+command -v docker >/dev/null || { echo "Docker is not installed. Get Docker Desktop: https://www.docker.com/products/docker-desktop/" >&2; exit 1; }
 docker info >/dev/null 2>&1 || { echo "Docker is not running. Start Docker Desktop and try again." >&2; exit 1; }
 
 mkdir -p "$JARVIS_SECRETS"
