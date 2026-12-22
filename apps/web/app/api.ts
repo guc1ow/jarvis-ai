@@ -10,6 +10,8 @@ const MESSAGES: Record<string, string> = {
   approval_expired: "Ta propozycja wygasła. Poproś o notatkę jeszcze raz.",
   approval_changed: "To nie jest treść, którą widzisz. Odśwież stronę.",
   already_decided: "Ta propozycja jest już rozstrzygnięta.",
+  voice_unavailable: "Rozpoznawanie mowy nie działa. Uruchom scripts/start.sh i sprawdź, co wypisze na końcu.",
+  recording_too_long: "Nagranie jest za długie. Limit to 60 sekund.",
   invalid_request: "Serwer nie przyjął tych danych. Mogą być za długie.",
 };
 
@@ -27,10 +29,11 @@ export async function call<T = void>(
   path: string,
   { method = "GET", body, user, headers }: { method?: string; body?: unknown; user?: User; headers?: HeadersInit } = {},
 ): Promise<T> {
+  const clip = body instanceof Blob;
   const r = await fetch(`/api/v1${path}`, {
     method,
-    headers: { "content-type": "application/json", ...(user && { "x-csrf-token": user.csrf_token }), ...headers },
-    body: body === undefined ? undefined : JSON.stringify(body),
+    headers: { "content-type": clip ? body.type : "application/json", ...(user && { "x-csrf-token": user.csrf_token }), ...headers },
+    body: clip || body === undefined ? body : JSON.stringify(body),
   }).catch(() => {
     throw new ApiError(0);
   });

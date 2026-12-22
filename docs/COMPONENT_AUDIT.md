@@ -236,7 +236,9 @@ Prices are US dollars per 1M tokens, input / output.
 | Procrastinate | 3.12.0 | MIT | Fallback if the built-in queue is not enough |
 | Celery | 5.7.0 | BSD-3 | Not for MVP |
 | LiteLLM | 1.114.2 | MIT | **Avoid.** Versions 1.82.7 and 1.82.8 shipped a credential stealer in March 2026 ([Snyk](https://snyk.io/articles/poisoned-security-scanner-backdooring-litellm/)). |
-| faster-whisper | 1.2.1 | MIT | Local STT candidate |
+| faster-whisper | 1.2.1 | MIT | Local STT candidate, not used |
+| sherpa-onnx | 2.0.4 | Apache-2.0 | Runs the speech model |
+| Parakeet TDT 0.6B v3 | int8 | CC-BY-4.0 | Local STT, 25 European languages |
 | Pipecat | 1.19.0 | BSD-2 | Streaming voice candidate |
 | LiveKit Agents | 1.9.6 | Apache-2.0 | Only if WebRTC rooms are needed |
 | Piper | 1.9.2 | **GPL-3.0-or-later** | Do not bundle |

@@ -136,8 +136,7 @@ Agents have no endpoint for writing memory. Their proposals become approvals. Th
 
 | Method | Path | Purpose |
 |---|---|---|
-| POST | `/voice/transcriptions` | Audio up to 60 s and 10 MB. Returns text; the client then sends a normal message with `input_mode: "voice"`. |
-| GET | `/tasks/{id}/speech/{sequence}` | One audio segment |
+| POST | `/voice/transcriptions` | WAV, mono, 16 kHz, up to 60 s. Returns text; the client then sends a normal message with `input_mode: "voice"`. |
 | GET | `/models` | Models, tiers, capabilities, prices, health |
 | GET | `/usage?from=&to=` | Cost by day, provider and purpose |
 | GET, PUT | `/settings` | Voice, daily limit, default tier. Changes are audited. |

@@ -43,6 +43,11 @@ Point out mistakes in the user's reasoning plainly.
 Always answer in the language of the user's last message."""
 
 
+SPOKEN = """
+The user spoke this message and will hear the answer read aloud. Use a few short, plain sentences. \
+No headings, lists, tables or links, and code only when asked for it. The text may contain mishearings: \
+go by the likely meaning, and ask when a name or a number matters and looks wrong."""
+
 CONFIRM = "Przygotowuję notatkę. Zapiszę ją, gdy ją zatwierdzisz."
 
 
@@ -172,9 +177,10 @@ def make_handler(
         await emit(pool, task.id, "text.reset", {})
         override = task.input.get("model")
         question = messages[-1].text
+        spoken = SPOKEN if task.input.get("voice") else ""
         if not task.input.get("research"):
             messages[-1] = Message("user", notes.with_notes(question, known))
-            prompt = Prompt(SYSTEM, messages, memories=tuple(known))
+            prompt = Prompt(SYSTEM + spoken, messages, memories=tuple(known))
             result, _ = await ask(task, router.choose(question, override, healthy), prompt)
             return result
 
@@ -187,7 +193,7 @@ def make_handler(
             found = await research.search(pool, searcher, task, queries)
         await emit(pool, task.id, "search.finished", {"queries": found.queries, "sources": len(found.sources)})
         messages[-1] = Message("user", notes.with_notes(research.with_sources(question, found.sources), known))
-        system = research.ANSWER_SYSTEM.format(today=research.today())
+        system = research.ANSWER_SYSTEM.format(today=research.today()) + spoken
         prompt = Prompt(system, messages, "research", len(found.sources), tuple(known))
         result, _ = await ask(task, router.choose(question, override, healthy, research=True), prompt)
         return result

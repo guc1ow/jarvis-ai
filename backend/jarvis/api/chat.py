@@ -30,7 +30,7 @@ NOT_FOUND = "No such item."
 class NewMessage(BaseModel):
     text: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=20_000)]
     model: str | None = Field(None, max_length=100)
-    input_mode: Literal["text"] = "text"
+    input_mode: Literal["text", "voice"] = "text"
     research: bool = False  # search the web first; the search query goes to Perplexity
 
 
@@ -191,6 +191,7 @@ async def send_message(
             "message_id": message_id,
             "model": body.model,
             "research": body.research,
+            "voice": body.input_mode == "voice",
             "request_sha256": digest,
         }
         try:
