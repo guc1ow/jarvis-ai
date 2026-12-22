@@ -387,6 +387,77 @@ select {
   overflow-wrap: anywhere;
 }
 
+[hidden] {
+  display: none !important;
+}
+
+.empty label {
+  text-align: left;
+}
+
+.empty div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  justify-content: center;
+  gap: 0.6rem;
+}
+
+.tag {
+  margin-right: 0.4rem;
+  color: var(--cyan);
+  font-size: 0.85rem;
+}
+
+nav .tag {
+  display: block;
+}
+
+.remember {
+  color: var(--cyan);
+  margin-left: -0.9rem;
+  font-size: 0.85rem;
+}
+
+.note {
+  max-height: 24rem;
+  margin: 0;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.proposal {
+  gap: 0.75rem;
+  border-color: var(--cyan);
+}
+
+.proposal div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+}
+
+.memory {
+  grid-area: chat;
+}
+
+.memory details {
+  width: 100%;
+  padding-bottom: 0.75rem;
+  border-bottom: 1px solid #1b3049;
+}
+
+.memory summary {
+  padding: 0.5rem 0;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+
+.memory .note {
+  margin-bottom: 0.75rem;
+}
+
 @media (max-width: 48rem) {
   .app {
     grid-template: "header" auto "chat" minmax(0, 1fr) / minmax(0, 1fr);

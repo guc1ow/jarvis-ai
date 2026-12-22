@@ -2,7 +2,7 @@
 
 Design, version 1. FastAPI generates the OpenAPI file from code; this page is the contract.
 
-**Built so far (slices 0 to 2):** session, `/health/live`, `/health/ready`, conversations and their messages, `GET /tasks/{id}`, its events and cancel, `GET /sources/{id}`, `/models`, `/usage` for today, `PUT /settings` with the daily limit. Everything else is planned.
+**Built so far (slices 0 to 3):** session, `/health/live`, `/health/ready`, conversations and their messages, `GET /tasks/{id}`, its events and cancel, `GET /sources/{id}`, `/models`, `/usage` for today, `PUT /settings` with the daily limit, projects, approvals and memories as marked below. Everything else is planned.
 
 ## Conventions
 
@@ -28,7 +28,7 @@ Errors use one shape:
 | 400 / 422 | `invalid_request` |
 | 401 / 403 | `not_authenticated`, `forbidden` |
 | 404 | `not_found`, also for objects of another user |
-| 409 | `conflict`, `idempotency_mismatch`, `approval_expired`, `note_changed` |
+| 409 | `conflict`, `idempotency_mismatch`, `approval_expired`, `approval_changed`, `already_decided`, `project_exists` |
 | 413 / 415 | `too_large`, `unsupported_media` |
 | 429 | `rate_limited`, `budget_exceeded`, `too_many_tasks` |
 | 502 / 503 | `provider_error`, `provider_unavailable` |
@@ -51,9 +51,10 @@ Errors use one shape:
 | Method | Path | Purpose |
 |---|---|---|
 | GET, POST | `/projects` | List, create |
-| GET, POST | `/conversations` | List, create |
-| GET | `/conversations/{id}/messages` | The newest 200 messages with model, reason, cost and sources, and `active_task_id` |
-| DELETE | `/conversations/{id}` | Delete with its messages |
+| GET, POST | `/projects` | List, create with a `name` |
+| GET, POST | `/conversations` | List, create, optionally with a `project_id` |
+| GET | `/conversations/{id}/messages` | The newest 200 messages with model, reason, cost, sources and the memories that were used, and `active_task_id` |
+| DELETE | `/conversations/{id}` | Delete with its messages and undecided notes |
 | POST | `/conversations/{id}/messages` | Send a message. `Idempotency-Key` required. |
 
 ```http
@@ -100,13 +101,13 @@ Event types:
 | `tool.started`, `tool.finished` | `tool`, `level`, `ok` |
 | `search.started` | `queries`, as sent to the search provider |
 | `search.finished` | `queries`, `sources` (how many) |
-| `approval.required` | `approval_id` |
+| `memory.drafting` | none. The model is writing a note to propose. |
 | `speech.ready` | `sequence`, `url` |
 | `usage.updated` | `spent_microusd`, `budget_microusd` |
 
 `text.delta` rows are removed when the task ends, because the full text is in `messages`.
 
-Error codes of a chat task: `budget_exceeded_daily`, `budget_exceeded_task`, `no_model`, `provider_auth`, `provider_rate_limited`, `provider_unavailable`, `provider_bad_request`, `provider_interrupted`, `search_not_configured`, `search_auth`, `search_rate_limited`, `search_unavailable`, `search_bad_request`, `search_empty`, `refused`, `empty_answer`, `timeout`, `worker_lost`, `internal`.
+Error codes of a chat task: `budget_exceeded_daily`, `budget_exceeded_task`, `no_model`, `provider_auth`, `provider_rate_limited`, `provider_unavailable`, `provider_bad_request`, `provider_interrupted`, `search_not_configured`, `search_auth`, `search_rate_limited`, `search_unavailable`, `search_bad_request`, `search_empty`, `nothing_to_remember`, `secret_in_note`, `refused`, `empty_answer`, `timeout`, `worker_lost`, `internal`.
 
 One conversation has one running answer. A second message gets 409 `conflict` until the first ends or is stopped.
 
@@ -114,25 +115,22 @@ One conversation has one running answer. A second message gets 409 `conflict` un
 
 | Method | Path | Purpose |
 |---|---|---|
-| GET | `/approvals?status=pending` | List |
-| GET | `/approvals/{id}` | Preview and exact payload |
-| POST | `/approvals/{id}/decision` | `{ "decision": "approve", "payload_sha256": "..." }` |
+| GET | `/approvals` | Notes that wait for a decision or for the worker, with the exact text and its hash |
+| POST | `/approvals/{id}/decision` | `{ "decision": "approve", "payload_sha256": "..." }`, or `reject` |
 
-The client must send back the hash it displayed. A different hash returns 409. Only a user session may call this.
+The client must send back the hash it displayed. A different hash returns 409. Only a user session may call this. A proposal expires after 24 hours.
 
 ### Memory
 
 | Method | Path | Purpose |
 |---|---|---|
-| GET | `/memories?q=&project_id=&tag=&status=` | Search. Without `project_id`, only personal memories are returned. |
-| POST | `/memories` | The user adds a memory. Active at once. |
-| GET | `/memories/{id}` | Text, sources, revisions |
-| PATCH | `/memories/{id}` | Edit. `If-Match` with the version is required. |
-| DELETE | `/memories/{id}` | Delete the row and the note. The response says what remains in git and backups. |
-| GET | `/memories/conflicts` | Open conflicts |
-| POST | `/memories/conflicts/{id}/resolution` | `keep_existing`, `replace` or `keep_both` |
+| POST | `/messages/{id}/remember` | Draft a note from this answer. Returns a task. When it succeeds, the note is in `/approvals`. |
+| GET | `/memories` | The newest 500 active notes, with path, version and `missing` |
+| DELETE | `/memories/{id}` | Forget at once. The worker then moves the file to `.trash` and deletes the text. |
+| GET | `/memories/{id}` | Planned: sources and revisions |
+| GET, POST | `/memories/conflicts` | Planned: contradictions and their resolution |
 
-Agents have no endpoint for writing memory. Their proposals become approvals.
+Agents have no endpoint for writing memory. Their proposals become approvals. The user edits a note in Obsidian, so there is no edit endpoint.
 
 ### Voice, models and cost
 

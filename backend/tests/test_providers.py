@@ -132,6 +132,7 @@ def test_local_uses_the_first_chat_model(server):
     collect(OpenAICompatibleProvider("local", "k", server.url))
     body = server.seen[0][1]
     assert body["model"] == "qwen-local" and "store" not in body
+    assert body["reasoning_effort"] == "none"
 
 
 def test_local_without_a_loaded_model(server):

@@ -6,7 +6,7 @@ from threading import Thread
 
 import pytest
 from psycopg_pool import AsyncConnectionPool
-from test_chat import Fake, api, conversation, events, messages, money, send, task, work  # noqa: F401
+from test_chat import Fake, events, messages, money, send, task, work
 
 from jarvis.core.orchestrator import research
 from jarvis.core.task_manager import queue
@@ -48,7 +48,7 @@ class Model(Fake):
             self.script = script
 
 
-def test_answer_with_stored_sources(api, conversation, app_dsn, db):  # noqa: F811
+def test_answer_with_stored_sources(api, conversation, app_dsn, db):
     model, searcher = Model("cena kawy 2026\ncoffee price\n", "12 zł [1], a nie [2, 9]."), FakeSearch(FOUND)
     sent = send(api, conversation, "ile kosztuje kawa?", research=True)
     work(app_dsn, {"anthropic": model}, searcher=searcher)
@@ -72,7 +72,7 @@ def test_answer_with_stored_sources(api, conversation, app_dsn, db):  # noqa: F8
     assert "Published: unknown" in prompt and prompt.endswith("Question: ile kosztuje kawa?")
 
 
-def test_next_message_does_not_reuse_the_numbers(api, conversation, app_dsn):  # noqa: F811
+def test_next_message_does_not_reuse_the_numbers(api, conversation, app_dsn):
     model = Model("q", "12 zł [1].")
     for searching in (True, False):
         send(api, conversation, "kawa?", research=searching)
@@ -90,7 +90,7 @@ def test_next_message_does_not_reuse_the_numbers(api, conversation, app_dsn):  #
         ([], "search_empty", COST_MICROUSD),
     ],
 )
-def test_failed_search_is_reported(api, conversation, app_dsn, db, result, code, cost):  # noqa: F811
+def test_failed_search_is_reported(api, conversation, app_dsn, db, result, code, cost):
     model = Model("q", "zmyślona odpowiedź")
     sent = send(api, conversation, research=True)
     work(app_dsn, {"anthropic": model}, searcher=FakeSearch(result))
@@ -99,14 +99,14 @@ def test_failed_search_is_reported(api, conversation, app_dsn, db, result, code,
     assert money(db) == (0, 150 + cost)
 
 
-def test_search_without_a_key(api, conversation, app_dsn):  # noqa: F811
+def test_search_without_a_key(api, conversation, app_dsn):
     sent = send(api, conversation, research=True)
     work(app_dsn, {"anthropic": Fake("ok")})
     assert task(api, sent)["error"] == "search_not_configured"
     assert api.get("/api/v1/models").json()["search"] == "not_configured"
 
 
-def test_query_falls_back_to_the_question(api, conversation, app_dsn):  # noqa: F811
+def test_query_falls_back_to_the_question(api, conversation, app_dsn):
     searcher = FakeSearch(FOUND)
     sent = send(api, conversation, "ile  kosztuje kawa?", research=True)
     work(app_dsn, {"anthropic": Model(ProviderError("bad_request"), "[1]")}, searcher=searcher)
@@ -114,7 +114,7 @@ def test_query_falls_back_to_the_question(api, conversation, app_dsn):  # noqa: 
     assert searcher.calls == [["ile kosztuje kawa?"]]
 
 
-def test_limit_stops_the_search(api, conversation, app_dsn):  # noqa: F811
+def test_limit_stops_the_search(api, conversation, app_dsn):
     api.put("/api/v1/settings", json={"daily_limit_microusd": 5_000})
     searcher = FakeSearch(FOUND)
     sent = send(api, conversation, research=True)
@@ -122,7 +122,7 @@ def test_limit_stops_the_search(api, conversation, app_dsn):  # noqa: F811
     assert task(api, sent)["error"] == "budget_exceeded_daily" and not searcher.calls
 
 
-def test_retry_uses_the_sources_already_paid_for(api, conversation, app_dsn, db):  # noqa: F811
+def test_retry_uses_the_sources_already_paid_for(api, conversation, app_dsn, db):
     sent = send(api, conversation, research=True)
     searcher = FakeSearch(FOUND)
 
@@ -141,7 +141,7 @@ def test_retry_uses_the_sources_already_paid_for(api, conversation, app_dsn, db)
     assert len(searcher.calls) == 1 and len(messages(api, conversation)[1]["sources"]) == 2
 
 
-def test_deleting_the_conversation_removes_the_sources(api, conversation, app_dsn, db):  # noqa: F811
+def test_deleting_the_conversation_removes_the_sources(api, conversation, app_dsn, db):
     send(api, conversation, research=True)
     work(app_dsn, {"anthropic": Model("q", "[1]")}, searcher=FakeSearch(FOUND))
     source = messages(api, conversation)[1]["sources"][0]["id"]

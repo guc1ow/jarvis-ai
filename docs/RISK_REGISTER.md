@@ -10,7 +10,7 @@ Likelihood (L) and impact (I) run from 1 to 5. Scores are judgement [A]. The evi
 | 4 | **Breaking changes upstream.** Near-daily OpenClaw releases, frequent Hermes ones. | 5 | 3 | 15 | Pin by digest, contract tests, one narrow bridge per engine | Contract tests fail on a new version |
 | 5 | **Runaway cost** from loops or layered agents | 3 | 4 | 12 | Reserved budgets, step limits, limits at each vendor, no automatic use of the top tier | Spend per task rises |
 | 6 | **False or stale memory** gives confident wrong answers | 4 | 3 | 12 | User approval, sources, conflict records, dates shown | User often corrects the same fact |
-| 7 | **Lost or overwritten notes** when the user and Core edit together | 3 | 4 | 12 | Hash check, atomic write, git commit for each write | `note_changed` errors |
+| 7 | **Lost or overwritten notes** when the user and Core edit together | 3 | 4 | 12 | Core only creates new files; edits by the user are kept as revisions | A changed file without a revision |
 | 8 | **Mac asleep or short of memory.** OpenClaw alone took 0.9 to 1.2 GB in the test. | 4 | 3 | 12 | Start without OpenClaw, set container limits, decide on an always-on host | Swapping, missed jobs |
 | 9 | **Private data at vendors** | 3 | 4 | 12 | Send only matching memories, no Gemini free tier, `local_only` projects | Private text in a request trace |
 | 10 | **Supply-chain attack**, as with LiteLLM in March 2026 | 2 | 5 | 10 | Few dependencies, lockfiles, no community skills, waiting a few days before routine updates | Advisory, unexpected package change |

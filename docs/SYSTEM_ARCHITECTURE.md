@@ -30,7 +30,7 @@ flowchart TB
   end
   router --> models[Anthropic / OpenAI / LM Studio / Gemini]
   research --> pplx[Perplexity]
-  memory --> vault[(Obsidian vault, git)]
+  memory --> vault[(Obsidian vault)]
   core --> pg[(PostgreSQL)]
   bridge --> hermes[Hermes in Docker]
   bridge -.later.-> openclaw[OpenClaw]
@@ -104,7 +104,7 @@ IDs carried everywhere: `correlation_id` (one user request), `task_id` (one unit
 | 3 | The task table is also the queue | Redis and Celery | No second store and no sync between queue and ledger. 20 tasks, 30 parallel claims, no duplicates [T]. | Many workers, or measured queue delay |
 | 4 | Two model adapters: Anthropic native and OpenAI-compatible | One adapter per vendor, or LiteLLM | Covers three of the four required engines with less code and less supply-chain risk | A Gemini-only feature is needed |
 | 5 | Keyword and trigram search first | pgvector on day one | Handled Polish endings and missing diacritics on a small sample [T]. It does not find synonyms [T]. | The recall test in the roadmap fails |
-| 6 | Direct vault files plus git | Local REST API plugin | Works with Obsidian closed, limited to one folder | Remote sync is needed |
+| 6 | Direct vault files | Local REST API plugin | Works with Obsidian closed, limited to one folder | Remote sync is needed |
 | 7 | Responsive web app first | Expo app now | One client, and push-to-talk works in a mobile browser over HTTPS [A] | Daily phone use, or background features |
 | 8 | Modular monolith | Microservices | One developer, one user | A module needs its own scaling or isolation |
 

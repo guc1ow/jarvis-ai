@@ -5,8 +5,12 @@ const MESSAGES: Record<string, string> = {
   rate_limited: "Za dużo nieudanych prób. Spróbuj za 5 minut.",
   forbidden: "Zły adres strony. Otwórz JARVIS-a dokładnie pod adresem, który podał start.sh.",
   conflict: "JARVIS jeszcze odpowiada w tej rozmowie. Poczekaj albo go zatrzymaj.",
-  not_found: "Tej rozmowy już nie ma.",
-  invalid_request: "Serwer nie przyjął tych danych. Wiadomość może mieć najwyżej 20 000 znaków.",
+  not_found: "Tego już nie ma.",
+  project_exists: "Projekt o tej nazwie już istnieje.",
+  approval_expired: "Ta propozycja wygasła. Poproś o notatkę jeszcze raz.",
+  approval_changed: "To nie jest treść, którą widzisz. Odśwież stronę.",
+  already_decided: "Ta propozycja jest już rozstrzygnięta.",
+  invalid_request: "Serwer nie przyjął tych danych. Mogą być za długie.",
 };
 
 export class ApiError extends Error {

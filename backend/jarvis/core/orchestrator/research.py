@@ -148,6 +148,10 @@ def check_citations(text: str, count: int) -> str:
     return _CITATION.sub(fix, text)
 
 
+def cited(text: str) -> set[int]:
+    return {int(n) for m in _CITATION.finditer(text) if m[1] for n in m[1].split(",")}
+
+
 def without_citations(text: str) -> str:
     """For the history of a later message, where the numbers would point at other sources."""
     return _CITATION.sub(lambda m: "" if m[1] else m[0], text)

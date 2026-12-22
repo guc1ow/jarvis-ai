@@ -105,13 +105,17 @@ The audit trigger stops the application, not a database administrator. Core conn
 
 ## Backup and recovery
 
-- Nightly `pg_dump`, encrypted, with 7 daily and 4 weekly copies. The vault has git history; push it only to a private remote the user picks.
+- Nightly `pg_dump`, encrypted, with 7 daily and 4 weekly copies. It holds the text of approved notes. The vault folder is the user's to back up.
 - A backup counts only after a restore has been tested. A restore test is part of MVP acceptance.
 - If a key leaks: revoke it at the vendor, replace the secret file, restart, review `model_calls` and `audit_log`.
 
 ## Deleting data
 
-Deleting a memory removes the row, its revisions, its embeddings and the note. Old text **remains in git history and in backups** until those are purged. The UI must say this. A "purge" action that also rewrites vault history needs its own approval.
+Deleting a memory removes the row, its revisions and its approval, and moves the note to `.trash` in the vault. Old text **remains in the trash and in backups** until those are purged.
+
+## Notes as an attack path
+
+The text of a note can come from a web page through a model. So the card shows it as plain text and not rendered, and Core disarms what Obsidian would load or run by itself: images, embeds, HTML such as `iframe`, and Dataview code. A note that looks like it holds a password, a key or a card number is refused. That check is a pattern and will miss some.
 
 ## Security tests before release
 

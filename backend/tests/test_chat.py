@@ -7,6 +7,7 @@ from psycopg_pool import AsyncConnectionPool
 from test_session import log_in
 
 from jarvis import worker
+from jarvis.core.memory import notes
 from jarvis.core.model_router import router
 from jarvis.core.model_router.catalog import MODELS
 from jarvis.core.orchestrator import chat, research
@@ -36,17 +37,6 @@ class Fake:
         return ["m"]
 
 
-@pytest.fixture
-def api(client):
-    client.headers["x-csrf-token"] = log_in(client).json()["csrf_token"]
-    return client
-
-
-@pytest.fixture
-def conversation(api):
-    return api.post("/api/v1/conversations").json()["id"]
-
-
 def send(api, conversation, text="cześć", model=None, key=None, research=False):
     return api.post(
         f"/api/v1/conversations/{conversation}/messages",
@@ -59,7 +49,8 @@ def work(dsn, providers, while_running=None, searcher=None):
     async def _run():
         async with AsyncConnectionPool(dsn, min_size=1, max_size=9, open=False) as pool:
             await worker.check_providers(pool, providers, searcher)
-            jobs = [worker.run_one(pool, {"main": chat.make_handler(pool, providers, searcher)})]
+            handler = chat.make_handler(pool, providers, searcher)
+            jobs = [worker.run_one(pool, dict.fromkeys(("main", "memory"), handler))]
             if while_running:
                 jobs.append(asyncio.to_thread(while_running))
             await asyncio.gather(*jobs)
@@ -298,6 +289,7 @@ def test_largest_chat_fits_the_task_budget():
     prompt = chat._tokens("x" * (chat.HISTORY_CHARS + len(chat.SYSTEM))) + 200
     # A research prompt also carries the sources, with room for titles and links.
     prompt += chat._tokens("x" * research.LIMIT * (EXCERPT_CHARS + 1000))
+    prompt += chat._tokens("x" * notes.RECALL_LIMIT * (notes.NOTE_CHARS + 200))
     for m in MODELS.values():
         cost = m.cost(Usage(cache_write_tokens=prompt, output_tokens=chat.MAX_OUTPUT[m.tier]))
         assert cost + COST_MICROUSD + 10_000 <= TASK_BUDGET, m.id  # 10 000: writing the queries

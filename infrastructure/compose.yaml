@@ -61,6 +61,8 @@ services:
     <<: *app
     command: ["python", "-m", "jarvis.worker"]
     restart: unless-stopped
+    # The user who ran start.sh, so the notes in the vault belong to them.
+    user: "${JARVIS_UID:-10001}"
     # Only the worker gets the model keys. The API, which takes requests from the browser, never sees them.
     environment:
       <<: *app-env
@@ -69,6 +71,13 @@ services:
       PERPLEXITY_API_KEY_FILE: /run/secrets/perplexity_api_key
       PERPLEXITY_URL: ${PERPLEXITY_URL-} # only the smoke test sets it
       LOCAL_MODEL_URL: ${LOCAL_MODEL_URL-http://host.docker.internal:1234/v1}
+      VAULT_PATH: /vault
+    # Only the worker can touch the vault. scripts/start.sh saves the path in infrastructure/.env.
+    volumes:
+      - type: bind
+        source: ${JARVIS_VAULT:?run scripts/start.sh first}
+        target: /vault
+        bind: { create_host_path: false }
     secrets: [db_app_password, anthropic_api_key, openai_api_key, perplexity_api_key]
     extra_hosts: ["host.docker.internal:host-gateway"]
     networks: [data, egress]

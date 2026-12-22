@@ -4,8 +4,10 @@ import { type FormEvent, type KeyboardEvent, useCallback, useEffect, useLayoutEf
 import Markdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { ApiError, call, loggedOut, message, type User } from "./api";
+import { Memory, type Proposal, ProposalCard } from "./memory";
 
-type Conversation = { id: string; title: string | null };
+type Conversation = { id: string; title: string | null; project_id: string | null };
+type Project = { id: string; name: string };
 type Source = { id: string; position: number; url: string; title: string; published_on: string | null; query: string };
 type Message = {
   id: number;
@@ -16,10 +18,11 @@ type Message = {
   route_reason: string | null;
   cost_microusd: number | null;
   sources: Source[] | null;
+  memories: { id: string; title: string }[] | null;
 };
 type Model = { id: string; label: string; state: string };
 type Usage = { spent_microusd: number; daily_limit_microusd: number };
-type Live = { taskId: string; text: string; model?: string; reason?: string; queries?: string[] };
+type Live = { taskId: string; text: string; model?: string; reason?: string; queries?: string[]; drafting?: boolean };
 
 const NO_MODEL =
   "Żaden model nie jest podłączony. Wklej klucz do pliku secrets/anthropic_api_key albo secrets/openai_api_key " +
@@ -41,6 +44,9 @@ const FAILED: Record<string, string> = {
   search_unavailable: "Wyszukiwarka nie odpowiada, więc nie ma odpowiedzi. Spróbuj za chwilę.",
   search_bad_request: "Wyszukiwarka nie przyjęła zapytania. Napisz pytanie inaczej.",
   search_empty: "Wyszukiwarka nic nie znalazła. Napisz pytanie inaczej.",
+  nothing_to_remember: "Model nie znalazł tu niczego do zapamiętania.",
+  secret_in_note:
+    "Notatka wyglądała na hasło, klucz albo numer karty, więc nie powstała. Trzymaj takie rzeczy w menedżerze haseł.",
   refused: "Model odmówił odpowiedzi.",
   empty_answer: "Model zwrócił pustą odpowiedź.",
   timeout: "Odpowiedź trwała za długo i została przerwana.",
@@ -199,6 +205,10 @@ export function Chat({ user, onLogout }: { user: User; onLogout: () => void }) {
   const [busy, setBusy] = useState(false);
   const [menu, setMenu] = useState(false);
   const [sent, setSent] = useState(0);
+  const [projects, setProjects] = useState<Project[]>([]);
+  const [project, setProject] = useState(""); // of the next new conversation
+  const [proposals, setProposals] = useState<Proposal[]>([]);
+  const [showMemory, setShowMemory] = useState(false);
   const unsent = useRef({ body: "", key: "" });
   const list = useRef<HTMLDivElement>(null);
   const atBottom = useRef(true);
@@ -217,7 +227,24 @@ export function Chat({ user, onLogout }: { user: User; onLogout: () => void }) {
 
   const loadUsage = useCallback(() => call<Usage>("/usage").then(setUsage, () => {}), []);
 
+  const loadProposals = useCallback(
+    () => call<{ items: Proposal[] }>("/approvals").then((r) => setProposals(r.items), () => {}),
+    [],
+  );
+
   useEffect(() => void loadConversations(), [loadConversations]);
+
+  useEffect(() => {
+    void loadProposals();
+    call<{ items: Project[] }>("/projects").then((r) => setProjects(r.items), fail);
+  }, [loadProposals, fail]);
+
+  // An approved note leaves the list once the worker has written it.
+  useEffect(() => {
+    if (!proposals.some((p) => p.status === "approved")) return;
+    const timer = setTimeout(loadProposals, 1500);
+    return () => clearTimeout(timer);
+  }, [proposals, loadProposals]);
 
   useEffect(() => {
     const check = async () => {
@@ -280,6 +307,7 @@ export function Chat({ user, onLogout }: { user: User; onLogout: () => void }) {
         const { model, reason } = JSON.parse(e.data);
         change((l) => ({ ...l, model, reason }));
       });
+      source.addEventListener("memory.drafting", () => change((l) => ({ ...l, drafting: true })));
       source.addEventListener("text.delta", (e) => {
         const more = JSON.parse(e.data).text;
         change((l) => ({ ...l, text: l.text + more }));
@@ -291,6 +319,7 @@ export function Chat({ user, onLogout }: { user: User; onLogout: () => void }) {
         if (error) setFailed(FAILED[error] ?? "Coś poszło nie tak po stronie serwera. Szczegóły są w logach.");
         void load();
         void loadUsage();
+        void loadProposals();
       });
       source.onerror = () => {
         // Closed for good, for example because the server was restarting: start over.
@@ -304,14 +333,15 @@ export function Chat({ user, onLogout }: { user: User; onLogout: () => void }) {
       source?.close();
       clearTimeout(timer);
     };
-  }, [current, sent, fail, loadUsage]);
+  }, [current, sent, fail, loadUsage, loadProposals]);
 
   useLayoutEffect(() => {
     if (atBottom.current && list.current) list.current.scrollTop = list.current.scrollHeight;
-  }, [items, live, failed]);
+  }, [items, live, failed, proposals]);
 
   function open(id: string | null) {
     setMenu(false);
+    setShowMemory(false);
     if (id === current) return;
     setCurrent(id);
     setItems([]);
@@ -328,7 +358,8 @@ export function Chat({ user, onLogout }: { user: User; onLogout: () => void }) {
     try {
       let id = current;
       if (!id) {
-        id = (await call<Conversation>("/conversations", { method: "POST", user })).id;
+        id = (await call<Conversation>("/conversations", { method: "POST", user, body: { project_id: project || null } }))
+          .id;
         setCurrent(id);
       }
       const payload = { text: body, model: model || null, research: research && search !== "not_configured" };
@@ -365,9 +396,33 @@ export function Chat({ user, onLogout }: { user: User; onLogout: () => void }) {
     }
   }
 
+  async function remember(m: Message) {
+    setFailed("");
+    if (await act(`/messages/${m.id}/remember`, "POST")) setSent((n) => n + 1);
+  }
+
+  async function decide(p: Proposal, decision: "approve" | "reject") {
+    await act(`/approvals/${p.id}/decision`, "POST", { decision, payload_sha256: p.payload_sha256 });
+    await loadProposals();
+  }
+
+  async function addProject() {
+    const name = prompt("Nazwa nowego projektu")?.trim();
+    if (!name) return;
+    setError("");
+    try {
+      const added = await call<Project>("/projects", { method: "POST", user, body: { name } });
+      setProjects((all) => [...all, added]);
+      setProject(added.id);
+    } catch (e) {
+      fail(e);
+    }
+  }
+
   async function remove(c: Conversation) {
     if (!confirm(`Usunąć rozmowę „${c.title ?? "Bez tytułu"}”? Tego nie da się cofnąć.`)) return;
     if (!(await act(`/conversations/${c.id}`, "DELETE"))) return;
+    void loadProposals();
     if (c.id === current) open(null);
     await loadConversations();
   }
@@ -399,6 +454,7 @@ export function Chat({ user, onLogout }: { user: User; onLogout: () => void }) {
     void send(text);
   }
 
+  const projectName = (id: string | null) => projects.find((p) => p.id === id)?.name;
   const last = items.at(-1);
   const unanswered = !live && last?.role === "user" ? last.text : null;
   const noModel = models.length > 0 && !models.some((m) => m.state === "ok" || m.state === "unknown");
@@ -417,11 +473,23 @@ export function Chat({ user, onLogout }: { user: User; onLogout: () => void }) {
 
       <aside id="side" data-open={menu} aria-label="Rozmowy i ustawienia">
         <button onClick={() => open(null)}>Nowa rozmowa</button>
+        <button
+          className="quiet"
+          aria-current={showMemory || undefined}
+          aria-label={proposals.length ? `Pamięć, do zatwierdzenia: ${proposals.length}` : undefined}
+          onClick={() => {
+            setMenu(false);
+            setShowMemory(true);
+          }}
+        >
+          Pamięć{proposals.length > 0 && ` (${proposals.length})`}
+        </button>
         <nav aria-label="Rozmowy">
           <ul>
             {conversations.map((c) => (
               <li key={c.id}>
-                <button className="link" aria-current={c.id === current || undefined} onClick={() => open(c.id)}>
+                <button className="link" aria-current={(c.id === current && !showMemory) || undefined} onClick={() => open(c.id)}>
+                  {c.project_id && <span className="tag">{projectName(c.project_id) ?? "projekt"}</span>}
                   {c.title ?? "Bez tytułu"}
                 </button>
                 <button className="link" aria-label={`Usuń: ${c.title ?? "Bez tytułu"}`} onClick={() => remove(c)}>
@@ -464,7 +532,11 @@ export function Chat({ user, onLogout }: { user: User; onLogout: () => void }) {
         </button>
       </aside>
 
-      <main className="chat">
+      {showMemory && (
+        <Memory proposals={proposals} error={error} onDecide={decide} onDelete={(id) => act(`/memories/${id}`, "DELETE")} />
+      )}
+
+      <main className="chat" hidden={showMemory}>
         <div
           className="messages"
           ref={list}
@@ -475,7 +547,29 @@ export function Chat({ user, onLogout }: { user: User; onLogout: () => void }) {
             atBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 60;
           }}
         >
-          {!items.length && !live && <p className="empty">{noModel ? NO_MODEL : "W czym pomóc?"}</p>}
+          {!items.length && !live && (
+            <div className="empty">
+              <p>{noModel ? NO_MODEL : "W czym pomóc?"}</p>
+              {!current && (
+                <div>
+                  <label>
+                    Projekt tej rozmowy
+                    <select value={project} onChange={(e) => setProject(e.target.value)}>
+                      <option value="">Bez projektu</option>
+                      {projects.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.name}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <button className="quiet" onClick={addProject}>
+                    Nowy projekt
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
           {items.map((m) =>
             m.role === "user" ? (
               <p key={m.id} className="mine">
@@ -486,6 +580,14 @@ export function Chat({ user, onLogout }: { user: User; onLogout: () => void }) {
                 <Answer text={m.text} sources={m.sources} />
                 {m.sources && <Sources items={m.sources} />}
                 <Meta model={m.model} reason={m.route_reason} cost={m.cost_microusd} incomplete={!m.complete} />
+                {m.memories && (
+                  <p className="muted">Notatki wzięte pod uwagę: {m.memories.map((n) => n.title).join(" · ")}</p>
+                )}
+                {m.complete && !live && (
+                  <button className="link remember" onClick={() => remember(m)}>
+                    Zapamiętaj
+                  </button>
+                )}
               </article>
             ),
           )}
@@ -495,8 +597,18 @@ export function Chat({ user, onLogout }: { user: User; onLogout: () => void }) {
               <Meta model={live.model} reason={live.reason} />
             </article>
           )}
+          {current &&
+            proposals
+              .filter((p) => p.conversation_id === current)
+              .map((p) => <ProposalCard key={p.id} item={p} onDecide={decide} />)}
           <p role="status" className="muted">
-            {live ? (live.queries ? `Szukam: ${live.queries.join(" · ")}` : "JARVIS odpowiada…") : ""}
+            {!live
+              ? ""
+              : live.drafting
+                ? "Przygotowuję notatkę…"
+                : live.queries
+                  ? `Szukam: ${live.queries.join(" · ")}`
+                  : "JARVIS odpowiada…"}
           </p>
           <p role="alert" className="error">
             {failed || (unanswered && !busy ? "Ta wiadomość nie ma odpowiedzi." : "")}
