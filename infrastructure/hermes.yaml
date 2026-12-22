@@ -1,0 +1,19 @@
+# Settings of the Hermes container. They are mounted as its managed config, which Hermes itself cannot change.
+platform_toolsets:
+  api_server: [web] # web_search and web_extract, nothing else: no terminal, files, browser or memory
+  cli: [web]
+  cron: []
+# JARVIS names the model for each task. Without this address a local task would go to openrouter.ai instead.
+model: { provider: lmstudio, base_url: "${LM_BASE_URL}" }
+agent:
+  max_turns: 15
+  run_budget_seconds: 540 # less than the 10 minutes JARVIS gives the task
+  # Report a dead model at once instead of trying again for minutes or hours.
+  auto_recovery_cycles: 0
+  offline_wait_minutes: 0
+# Work that would call the model on its own.
+auxiliary:
+  title_generation: { enabled: false }
+  background_review: { enabled: false }
+curator: { enabled: false }
+security: { allow_lazy_installs: false }

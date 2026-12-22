@@ -8,6 +8,8 @@ from pathlib import Path
 import psycopg
 from psycopg_pool import AsyncConnectionPool
 
+from jarvis.bridges import hermes as bridge
+from jarvis.bridges.hermes import Hermes
 from jarvis.core.memory import sync
 from jarvis.core.memory.vault import Vault
 from jarvis.core.orchestrator import chat
@@ -100,7 +102,10 @@ async def _housekeeping(pool: AsyncConnectionPool, name: str) -> None:
 
 
 async def check_providers(
-    pool: AsyncConnectionPool, providers: dict[str, ModelProvider], searcher: PerplexitySearch | None = None
+    pool: AsyncConnectionPool,
+    providers: dict[str, ModelProvider],
+    searcher: PerplexitySearch | None = None,
+    hermes: Hermes | None = None,
 ) -> None:
     async def state(name: str) -> str:
         if name not in providers:
@@ -114,7 +119,13 @@ async def check_providers(
     names = ("anthropic", "openai", "local")
     states = await asyncio.gather(*map(state, names))
     # Every search costs money, so a working key is not checked, only that there is one.
-    names, states = (*names, "perplexity"), [*states, "unknown" if searcher else "not_configured"]
+    engine = "off"
+    if hermes:
+        try:
+            engine = "ok" if await hermes.providers() or states[2] == "ok" else "not_configured"
+        except TaskFailed:
+            engine = "unavailable"
+    names, states = (*names, "perplexity", "hermes"), [*states, "unknown" if searcher else "not_configured", engine]
     async with pool.connection() as conn:
         for name, value in zip(names, states, strict=True):
             await conn.execute(
@@ -125,11 +136,14 @@ async def check_providers(
 
 
 async def _watch_providers(
-    pool: AsyncConnectionPool, providers: dict[str, ModelProvider], searcher: PerplexitySearch | None
+    pool: AsyncConnectionPool,
+    providers: dict[str, ModelProvider],
+    searcher: PerplexitySearch | None,
+    hermes: Hermes | None,
 ) -> None:
     while True:
         try:
-            await check_providers(pool, providers, searcher)
+            await check_providers(pool, providers, searcher, hermes)
         except psycopg.OperationalError:
             log.exception("database unavailable")
         await asyncio.sleep(60)
@@ -142,11 +156,15 @@ async def main() -> None:
         asyncio.get_running_loop().add_signal_handler(sig, stop.set)
     async with AsyncConnectionPool(conninfo(), min_size=1, max_size=CONCURRENCY * 2 + 1, open=False) as pool:
         jobs = [asyncio.create_task(_housekeeping(pool, socket.gethostname()))]
-        providers, searcher = registry.build(), registry.build_search()
-        jobs.append(asyncio.create_task(_watch_providers(pool, providers, searcher)))
+        providers, searcher, hermes = registry.build(), registry.build_search(), registry.build_hermes()
+        jobs.append(asyncio.create_task(_watch_providers(pool, providers, searcher, hermes)))
         jobs.append(asyncio.create_task(sync.run(pool, Vault(Path(os.environ["VAULT_PATH"])))))
         assistant = chat.make_handler(pool, providers, searcher)
-        handlers = {"main": assistant, "memory": assistant}
+        handlers = {
+            "main": assistant,
+            "memory": assistant,
+            "hermes": bridge.make_handler(pool, hermes, providers),
+        }
         jobs += [asyncio.create_task(_loop(pool, handlers)) for _ in range(CONCURRENCY)]
         waiter = asyncio.create_task(stop.wait())
         # A loop only ends by crashing. Exit then, so Docker restarts the worker.

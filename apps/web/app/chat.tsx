@@ -48,6 +48,18 @@ const FAILED: Record<string, string> = {
   nothing_to_remember: "Model nie znalazł tu niczego do zapamiętania.",
   secret_in_note:
     "Notatka wyglądała na hasło, klucz albo numer karty, więc nie powstała. Trzymaj takie rzeczy w menedżerze haseł.",
+  hermes_off: "Hermes jest wyłączony. Włączysz go poleceniem JARVIS_HERMES=1 scripts/start.sh.",
+  hermes_unavailable: "Hermes nie odpowiada. Spróbuj za chwilę albo uruchom scripts/start.sh.",
+  hermes_busy: "Hermes ma teraz za dużo zadań. Spróbuj za chwilę.",
+  hermes_lost: "Hermes zrestartował się w trakcie i zgubił to zadanie. Wyślij je jeszcze raz.",
+  hermes_no_model:
+    "Hermes nie ma klucza do tego modelu. Wklej go do pliku secrets/hermes_anthropic_api_key albo " +
+    "secrets/hermes_openai_api_key i uruchom scripts/start.sh, albo wybierz model lokalny.",
+  hermes_failed: "Hermes nie dokończył zadania. Sprawdź jego klucz i środki na koncie dostawcy.",
+  hermes_local_failed:
+    "Model lokalny nie poradził sobie z zadaniem Hermesa. W LM Studio ustaw mu kontekst co najmniej 64 000 tokenów.",
+  hermes_asked: "Hermes chciał zgody albo dodatkowej odpowiedzi, więc został zatrzymany. Napisz zadanie dokładniej.",
+  hermes_tool: "Hermes sięgnął po niedozwolone narzędzie, więc został zatrzymany.",
   refused: "Model odmówił odpowiedzi.",
   empty_answer: "Model zwrócił pustą odpowiedź.",
   timeout: "Odpowiedź trwała za długo i została przerwana.",
@@ -200,6 +212,8 @@ export function Chat({ user, onLogout }: { user: User; onLogout: () => void }) {
   const [model, setModel] = useState("");
   const [search, setSearch] = useState("unknown");
   const [research, setResearch] = useState(false);
+  const [hermes, setHermes] = useState("off");
+  const [delegate, setDelegate] = useState(false); // hand the message to Hermes
   const [usage, setUsage] = useState<Usage>();
   const [system, setSystem] = useState<string>();
   const [text, setText] = useState("");
@@ -254,10 +268,11 @@ export function Chat({ user, onLogout }: { user: User; onLogout: () => void }) {
   useEffect(() => {
     const check = async () => {
       void loadUsage();
-      call<{ items: Model[]; search: string }>("/models").then(
+      call<{ items: Model[]; search: string; hermes: string }>("/models").then(
         (r) => {
           setModels(r.items);
           setSearch(r.search);
+          setHermes(r.hermes);
         },
         () => {},
       );
@@ -370,6 +385,8 @@ export function Chat({ user, onLogout }: { user: User; onLogout: () => void }) {
     atBottom.current = true;
   }
 
+  const toHermes = delegate && hermes === "ok";
+
   async function send(body: string, voice = false) {
     if (!body.trim() || busy || live) return;
     setBusy(true);
@@ -385,7 +402,8 @@ export function Chat({ user, onLogout }: { user: User; onLogout: () => void }) {
       const payload = {
         text: body,
         model: model || null,
-        research: research && search !== "not_configured",
+        research: !toHermes && research && search !== "not_configured",
+        agent: toHermes ? "hermes" : "main",
         input_mode: voice ? "voice" : "text",
       };
       // The same key on a retry: if only the reply got lost, the message is not sent twice.
@@ -647,7 +665,9 @@ export function Chat({ user, onLogout }: { user: User; onLogout: () => void }) {
                 ? "Przygotowuję notatkę…"
                 : live.queries
                   ? `Szukam: ${live.queries.join(" · ")}`
-                  : "JARVIS odpowiada…"}
+                  : live.model?.startsWith("Hermes")
+                    ? "Hermes pracuje. To może potrwać do 10 minut…"
+                    : "JARVIS odpowiada…"}
           </p>
           <p role="alert" className="error">
             {failed || (unanswered && !busy ? "Ta wiadomość nie ma odpowiedzi." : "")}
@@ -694,12 +714,26 @@ export function Chat({ user, onLogout }: { user: User; onLogout: () => void }) {
             <label className="check">
               <input
                 type="checkbox"
-                checked={research && search !== "not_configured"}
-                disabled={search === "not_configured"}
+                checked={!toHermes && research && search !== "not_configured"}
+                disabled={toHermes || search === "not_configured"}
                 onChange={(e) => setResearch(e.target.checked)}
               />
               Szukaj w sieci{search === "not_configured" && " (brak klucza)"}
             </label>
+            {hermes !== "off" && (
+              <label className="check">
+                <input
+                  type="checkbox"
+                  checked={toHermes}
+                  disabled={hermes !== "ok"}
+                  onChange={(e) => {
+                    setDelegate(e.target.checked);
+                    setHint(e.target.checked ? "Hermes sam szuka w sieci i widzi tylko tę jedną wiadomość." : "");
+                  }}
+                />
+                Zleć Hermesowi{hermes !== "ok" && ` (${STATES[hermes] ?? "sprawdzam"})`}
+              </label>
+            )}
             <Mic
               user={user}
               onPress={() => {

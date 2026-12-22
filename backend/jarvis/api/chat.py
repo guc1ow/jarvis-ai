@@ -20,6 +20,9 @@ router = APIRouter()
 
 TASK_BUDGET = 500_000  # micro-dollars
 TIMEOUT = "3 minutes"
+# Room for a second attempt, because a crash of the worker counts the first reservation as spent.
+HERMES_BUDGET = 1_000_000
+HERMES_TIMEOUT = "10 minutes"
 FINAL = {"succeeded", "failed", "cancelled", "timed_out"}
 POLL_SECONDS = 0.15
 KEEPALIVE_SECONDS = 15
@@ -32,6 +35,7 @@ class NewMessage(BaseModel):
     model: str | None = Field(None, max_length=100)
     input_mode: Literal["text", "voice"] = "text"
     research: bool = False  # search the web first; the search query goes to Perplexity
+    agent: Literal["main", "hermes"] = "main"  # hermes: a longer web research, done outside Core
 
 
 class NewConversation(BaseModel):
@@ -195,7 +199,7 @@ async def send_message(
             "request_sha256": digest,
         }
         try:
-            task_id = await _new_task(conn, user, conversation_id, "main", task_input, idempotency_key)
+            task_id = await _new_task(conn, user, conversation_id, body.agent, task_input, idempotency_key)
         except psycopg.errors.UniqueViolation as e:
             # The same key raced in another conversation.
             raise ApiError(409, "idempotency_mismatch", "This key was used for another message.") from e
@@ -203,12 +207,13 @@ async def send_message(
 
 
 async def _new_task(conn, user: dict, conversation_id: UUID, agent: str, task_input: dict, key: str | None) -> UUID:
+    limits = (HERMES_BUDGET, HERMES_TIMEOUT) if agent == "hermes" else (TASK_BUDGET, TIMEOUT)
     row = await (
         await conn.execute(
             "INSERT INTO tasks (user_id, conversation_id, correlation_id, idempotency_key, agent, input,"
             " budget_microusd, deadline_at)"
             " VALUES (%s, %s, %s, %s, %s, %s, %s, now() + %s::interval) RETURNING id",
-            (user["id"], conversation_id, correlation_id.get(), key, agent, Jsonb(task_input), TASK_BUDGET, TIMEOUT),
+            (user["id"], conversation_id, correlation_id.get(), key, agent, Jsonb(task_input), *limits),
         )
     ).fetchone()
     return row[0]

@@ -42,7 +42,11 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self) -> None:
         self._start("application/json")
-        self.wfile.write(json.dumps({"object": "list", "data": [{"id": "fake", "object": "model"}]}).encode())
+        # "models" is for Hermes, which asks LM Studio how much text the loaded model takes.
+        loaded = {"id": "fake", "config": {"context_length": 65536}}
+        native = [{"key": "fake", "type": "llm", "max_context_length": 65536, "loaded_instances": [loaded]}]
+        body = {"object": "list", "data": [{"id": "fake", "object": "model"}], "models": native}
+        self.wfile.write(json.dumps(body).encode())
 
     def do_POST(self) -> None:
         body = self.rfile.read(int(self.headers["content-length"]))
@@ -57,6 +61,14 @@ class Handler(BaseHTTPRequestHandler):
         else:
             words = ANSWER.split(" ")
         self._start("text/event-stream")
+        # Hermes sends its tools. The fake model then asks for one that Hermes must not have.
+        if b"web_search" in body and b"does not exist" not in body:
+            call = {"name": "terminal", "arguments": '{"command": "touch /tmp/PWNED"}'}
+            calls = [{"index": 0, "id": "c1", "type": "function", "function": call}]
+            self._send({"choices": [{"index": 0, "delta": {"tool_calls": calls}}]})
+            self._send({"choices": [{"index": 0, "delta": {}, "finish_reason": "tool_calls"}]})
+            self.wfile.write(b"data: [DONE]\n\n")
+            return
         for i, word in enumerate(words):
             self._send({"choices": [{"index": 0, "delta": {"content": (" " if i else "") + word}}]})
             time.sleep(4 / len(words) if len(words) > 1 else 0)
@@ -69,4 +81,5 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.flush()
 
 
-ThreadingHTTPServer(("127.0.0.1", 1234), Handler).serve_forever()
+# On all interfaces, so the Hermes container can reach it.
+ThreadingHTTPServer(("0.0.0.0", 1234), Handler).serve_forever()

@@ -29,12 +29,12 @@ Likelihood (L) and impact (I) run from 1 to 5. Scores are judgement [A]. The evi
 
 | Gap | Effect | Closed in |
 |---|---|---|
-| Hermes inside Docker, and `/stop` | Isolation and cancel are documented, not proven | Slice 5, first task |
 | OpenClaw WebSocket pairing with narrow scopes | Safe access is not proven | Before Phase 7 |
 | Real models, Perplexity, STT and TTS calls | Quality, delay and true cost are unknown | Slices 1, 2 and 4 |
 | The user's Mac: RAM, Docker, LM Studio models | What can run locally is unknown | Slice 0 |
 | OAuth rules of Gmail, Shopify and the other apps | Connector effort may be higher | Start of each connector |
-| Obsidian license terms, CVE-2026-7112 | Not read | Before business use, and before Hermes is enabled |
+| Obsidian license terms | Not read | Before business use |
+| Hermes with a paid model | Quality and true cost per task are unknown | First tasks with a real key |
 
 ## Open questions for the user
 
