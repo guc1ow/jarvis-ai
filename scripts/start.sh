@@ -9,7 +9,8 @@ mkdir -p "$JARVIS_SECRETS"
 chmod 700 "$JARVIS_SECRETS"
 for name in db_owner_password db_app_password backup_key hermes_server_key; do
   file="$JARVIS_SECRETS/$name"
-  [ -s "$file" ] || openssl rand -hex 32 >"$file"
+  # Without tr, openssl on Windows ends the line with a carriage return, which becomes part of the secret.
+  [ -s "$file" ] || openssl rand -hex 32 | tr -d '\r\n' >"$file"
 done
 # Paste your keys into these files. An empty file means the provider is off.
 touch "$JARVIS_SECRETS"/{anthropic,openai,perplexity,hermes_anthropic,hermes_openai}_api_key
