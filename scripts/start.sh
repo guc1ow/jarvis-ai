@@ -22,6 +22,8 @@ if [ -n "${JARVIS_VAULT:-}" ] || ! grep -qs '^JARVIS_VAULT=' "$env_file"; then
   JARVIS_VAULT="${JARVIS_VAULT:-$HOME/JARVIS-VAULT}"
   mkdir -p "$JARVIS_VAULT"
   JARVIS_VAULT="$(cd "$JARVIS_VAULT" && pwd)"
+  # Git Bash on Windows says /c/Users, which Docker does not understand in the .env file.
+  if command -v cygpath >/dev/null; then JARVIS_VAULT="$(cygpath -m "$JARVIS_VAULT")"; fi
   export JARVIS_VAULT
   case "$JARVIS_VAULT" in *\'*) echo "The vault path cannot contain an apostrophe." >&2; exit 1 ;; esac
   # A test project brings its own vault every time.
