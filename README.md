@@ -14,10 +14,16 @@ Chat and notes were tried for real with Qwen3.5 9B in LM Studio on a Mac. Anthro
 
 ## Start
 
-You need Docker (Docker Desktop on a Mac).
+You need Docker (Docker Desktop on a Mac or on Windows) and about 10 GB of free disk space, 20 GB with Hermes.
 
 ```bash
 scripts/start.sh
+```
+
+On Windows you also need [Git for Windows](https://git-scm.com/downloads/win). Run the scripts from PowerShell, in the folder of JARVIS:
+
+```powershell
+& "C:\Program Files\Git\bin\bash.exe" scripts/start.sh
 ```
 
 The first run creates the secrets, builds the images and asks for a login and a password.

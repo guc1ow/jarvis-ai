@@ -1,0 +1,2 @@
+# Windows Git would turn these into CRLF, and then neither Bash nor the containers can run the scripts.
+* text=auto eol=lf

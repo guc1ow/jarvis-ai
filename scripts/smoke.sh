@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Test the whole stack in a separate project with its own data: start, log in, backup, restore.
 export JARVIS_PROJECT=jarvis-smoke JARVIS_PORT="${JARVIS_PORT:-3999}"
+# Git Bash on Windows would turn this path inside a container into one on C:.
+export MSYS2_ARG_CONV_EXCL=/run
 TMP="$(mktemp -d)"
 export JARVIS_SECRETS="$TMP/secrets" JARVIS_BACKUPS="$TMP/backups" JARVIS_VAULT="$TMP/vault"
 # A fake model and a fake search run inside the worker container.

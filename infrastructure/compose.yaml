@@ -121,13 +121,13 @@ services:
     security_opt: ["no-new-privileges:true"]
     mem_limit: 2g
     pids_limit: 256
-    # Hermes reads keys from the environment only.
+    # Hermes reads keys from the environment only. A key pasted on Windows may end with a carriage return.
     entrypoint:
       - sh
       - -c
       - |
         for pair in API_SERVER_KEY:hermes_server_key ANTHROPIC_API_KEY:hermes_anthropic_api_key OPENAI_API_KEY:hermes_openai_api_key; do
-          value="$$(cat "/run/secrets/$${pair#*:}")"
+          value="$$(tr -d '\r' <"/run/secrets/$${pair#*:}")"
           [ -z "$$value" ] || export "$${pair%%:*}=$$value"
         done
         exec /opt/hermes/docker/entrypoint-dispatch.sh gateway run

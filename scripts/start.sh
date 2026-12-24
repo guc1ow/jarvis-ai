@@ -9,7 +9,8 @@ mkdir -p "$JARVIS_SECRETS"
 chmod 700 "$JARVIS_SECRETS"
 for name in db_owner_password db_app_password backup_key hermes_server_key; do
   file="$JARVIS_SECRETS/$name"
-  [ -s "$file" ] || openssl rand -hex 32 >"$file"
+  # Without tr, openssl on Windows ends the line with a carriage return, which becomes part of the secret.
+  [ -s "$file" ] || openssl rand -hex 32 | tr -d '\r\n' >"$file"
 done
 # Paste your keys into these files. An empty file means the provider is off.
 touch "$JARVIS_SECRETS"/{anthropic,openai,perplexity,hermes_anthropic,hermes_openai}_api_key
@@ -22,6 +23,8 @@ if [ -n "${JARVIS_VAULT:-}" ] || ! grep -qs '^JARVIS_VAULT=' "$env_file"; then
   JARVIS_VAULT="${JARVIS_VAULT:-$HOME/JARVIS-VAULT}"
   mkdir -p "$JARVIS_VAULT"
   JARVIS_VAULT="$(cd "$JARVIS_VAULT" && pwd)"
+  # Git Bash on Windows says /c/Users, which Docker does not understand in the .env file.
+  if command -v cygpath >/dev/null; then JARVIS_VAULT="$(cygpath -m "$JARVIS_VAULT")"; fi
   export JARVIS_VAULT
   case "$JARVIS_VAULT" in *\'*) echo "The vault path cannot contain an apostrophe." >&2; exit 1 ;; esac
   # A test project brings its own vault every time.
